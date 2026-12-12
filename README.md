@@ -1,0 +1,63 @@
+# peppermint-health-mcp
+
+A self-hosted health data hub. Peppermint pulls your Garmin data (and, from M2 on, Apple Health) into one SQLite file on a machine you own. Claude reads it over MCP, on the web, your phone or the desktop app. A web dashboard is planned for M3.
+
+> Status: **M1 (pre-release, personal use)**. The Garmin Personal API mappings follow Garmin Connect's response shapes and are still being verified against a real account.
+
+```
+Garmin Personal API ─┐                                  ┌─ /mcp  → Claude (web, phone, desktop)
+Apple Health (M2) ───┼─► adapters ─► SQLite ─► service ─┤
+history import ──────┘   (one per source)  (one file)   └─ /app  → browser dashboard (M3)
+```
+
+## Quick start (Mac mini or any always-on machine)
+
+```bash
+git clone <repo> && cd peppermint-health-mcp && uv sync
+uv run peppermint garmin set-key --expires 2027-12-12   # key from Garmin Connect → Personal API Key
+uv run peppermint backfill --days 90                     # pull history (polite pace, ~3 requests/day of data)
+uv run peppermint check                                  # see what Claude would see
+uv run peppermint set-password                           # owner password for remote access
+uv run peppermint serve --transport http --public-url https://<your-public-host>
+```
+
+Then in Claude, go to **Settings → Connectors → Add custom connector** and enter `https://<your-public-host>/mcp`. When the approval page opens, sign in with the owner password.
+
+For local-only use with Claude Desktop or Claude Code, run `peppermint serve`. It uses stdio and needs no password.
+
+## Tools (15, all read-only except `sync_now`)
+
+`get_daily_overview` · `get_readiness` · `get_sleep` · `get_hrv` · `get_daily_metrics` · `get_intraday_heart_rate` · `list_workouts` · `get_workout` · `get_training_load` · `get_body_composition` · `get_trend` · `compare_periods` · `get_data_coverage` · `sync_now` · `garmin_raw`
+
+## Design rules (so it runs on any host)
+
+1. **One process.** MCP, API and background sync all run in a single process. There is no Redis, Celery or Postgres.
+2. **One data directory** (`PEPPERMINT_HOME`, default `~/.peppermint`). To move hosts, copy that folder.
+3. **Configuration through environment variables**, for example `PEPPERMINT_PUBLIC_URL`, `PEPPERMINT_TIMEZONE`, `PEPPERMINT_SYNC_MINUTES` and `PORT`.
+4. **No HTTPS in the app.** The server speaks plain HTTP on localhost. TLS comes from whatever sits in front: Tailscale Funnel, Cloudflare Tunnel, Caddy or a platform proxy.
+5. **Sync can be triggered from outside.** `POST /internal/sync` with the token from `peppermint sync-token` runs a sync, so hosts that put idle apps to sleep can use an external cron.
+
+## Data model
+
+There are five tables: `daily`, `sleep` (keyed by wake date), `hrv`, `workout` and `body`. A `sample` table holds intraday series, and a `raw` table keeps every response exactly as Garmin returned it.
+
+Every row is tagged with its `source`. When sources are merged, each field comes from the highest-priority source that has a value (`PEPPERMINT_SOURCE_PRIORITY`, default `garmin,apple_health`). If two sources record the same workout (start times within 5 minutes and durations within 10%), it is shown once.
+
+## Security
+
+- Remote access uses OAuth 2.1 with dynamic client registration. Every new client must be approved on the owner-password page.
+- After 5 wrong passwords, the page locks for 15 minutes.
+- OAuth tokens and the password are stored only as hashes. Redirect URIs must match an allow-list.
+- The server rejects unknown `Host` headers (DNS-rebinding protection).
+- Secrets and the database are readable only by the file owner.
+- Garmin's developer terms forbid using its data to train AI models. Peppermint only lets *your* assistant read *your* data, but check the terms yourself.
+
+## Development
+
+```bash
+uv sync --extra dev && uv run pytest -q
+```
+
+The tests use a fake Garmin Personal API. The end-to-end test covers the whole claude.ai flow over real HTTP: discovery, registration, the password page, token exchange, MCP tool calls, refresh-token rotation and the external sync trigger.
+
+MIT License.

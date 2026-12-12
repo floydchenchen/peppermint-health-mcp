@@ -1,0 +1,15 @@
+.venv/
+__pycache__/
+*.pyc
+.pytest_cache/
+dist/
+build/
+*.egg-info/
+# never commit your data, tokens or OAuth state
+.peppermint/
+garmin_tokens/
+*.sqlite3
+oauth_state.json
+config.json
+.env
+probe-output/
