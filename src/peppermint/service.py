@@ -115,11 +115,16 @@ class HealthService:
     def sleep_nights(self, start: str, end: str, source: str | None = None) -> list[dict]:
         rows = self.store.merged_by_date("sleep", start, end, source)
         hrv = self.store.merged_by_date("hrv", start, end, source)
+        daily = self.store.merged_by_date("daily", start, end, source)
         out = []
         for d in self.dates(start, end):
             r = rows.get(d)
+            # The Personal API's sleep response has no overnight HRV or resting HR:
+            # take them from the same day's HRV and daily rows.
             if r and r.get("hrv_avg") is None and hrv.get(d, {}).get("last_night_avg") is not None:
                 r = {**r, "hrv_avg": hrv[d]["last_night_avg"]}
+            if r and r.get("resting_hr") is None and daily.get(d, {}).get("resting_hr") is not None:
+                r = {**r, "resting_hr": daily[d]["resting_hr"]}
             out.append(self.sleep_view(r, d))
         return out
 

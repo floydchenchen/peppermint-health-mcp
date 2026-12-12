@@ -180,9 +180,13 @@ def _pos(v):
 
 
 def map_sleep(raw: dict | None, d: str) -> dict | None:
+    """The Personal API returns the flat shape (verified Dec 2026). It has no overnight HRV,
+    resting HR, SpO2 or body-battery change: the service fills HRV and resting HR from the
+    hrv and daily tables. The wrapped Connect shape {dailySleepDTO, avgOvernightHrv, ...}
+    is still accepted for imports."""
     if not isinstance(raw, dict):
         return None
-    dto = raw.get("dailySleepDTO") or raw  # tolerate both wrapped and flat shapes
+    dto = raw.get("dailySleepDTO") or raw
     if not num(dto.get("sleepTimeSeconds")):
         return None
     return {

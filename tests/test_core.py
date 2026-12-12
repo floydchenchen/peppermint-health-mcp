@@ -48,6 +48,14 @@ def test_sync_recent_and_intraday(app):
     assert len(hr["heart_rate"]) == 24
 
 
+def test_sleep_fills_hrv_and_resting_hr_from_other_tables(app):
+    backfill(app, 3)
+    night = app.service.sleep("2026-12-12", "2026-12-12")["nights"][0]
+    assert night["hrv_avg"] == 42 and night["resting_hr"] == 58  # from hrv + daily, not the sleep response
+    row = app.store.merged_by_date("sleep", "2026-12-12", "2026-12-12")["2026-12-12"]
+    assert row.get("hrv_avg") is None and row.get("resting_hr") is None and row["avg_sleep_stress"] == 18.0
+
+
 def test_readiness_flags_bad_night(app):
     backfill(app, 40)
     mcp, _ = build_server(app)

@@ -1,4 +1,5 @@
-"""A fake Garmin Personal API (httpx MockTransport) with Connect-shaped responses."""
+"""A fake Garmin Personal API (httpx MockTransport). Response shapes follow what the real
+Personal API returned in the Dec 2026 probe (scripts/probe_personal_api.py)."""
 
 from __future__ import annotations
 
@@ -55,30 +56,32 @@ class FakePersonalAPI:
         if path == "/usersummary-service/usersummary/daily":
             d = q["calendarDate"]
             s = _seed(d)
+            bad = d == TODAY.isoformat()
             return httpx.Response(200, json={
                 "calendarDate": d, "totalSteps": 8000 + (s % 7) * 500, "totalDistanceMeters": 6400.0,
-                "totalKilocalories": 2600.0, "activeKilocalories": 700.0, "restingHeartRate": 52 + s % 3,
+                "totalKilocalories": 2600.0, "activeKilocalories": 700.0, "restingHeartRate": 58 if bad else 52 + s % 3,
                 "minHeartRate": 48, "maxHeartRate": 165, "averageStressLevel": 28, "maxStressLevel": 90,
                 "bodyBatteryHighestValue": 85, "bodyBatteryLowestValue": 20, "bodyBatteryMostRecentValue": 45,
                 "moderateIntensityMinutes": 20, "vigorousIntensityMinutes": 15, "floorsAscended": 8.2})
         if path == "/sleep-service/sleep/dailySleep":
             d = q["date"]
             if d == "2026-11-20":
-                return httpx.Response(200, json={"dailySleepDTO": {"sleepTimeSeconds": None}})
+                return httpx.Response(200, json={"calendarDate": d, "sleepTimeSeconds": None})
             end_ms = int(dt.datetime.combine(dt.date.fromisoformat(d), dt.time(7), tzinfo=dt.timezone.utc).timestamp() * 1000)
             s = _seed(d)
-            bad = d == TODAY.isoformat()
+            # Flat, like the real Personal API: no avgOvernightHrv / restingHeartRate / bodyBatteryChange.
             return httpx.Response(200, json={
-                "dailySleepDTO": {"sleepTimeSeconds": 25200 + (s % 5) * 600, "deepSleepSeconds": 5400,
-                                  "lightSleepSeconds": 14400, "remSleepSeconds": 5400, "awakeSleepSeconds": 900,
-                                  "sleepStartTimestampLocal": end_ms - 7 * 3600_000, "sleepEndTimestampLocal": end_ms,
-                                  "sleepScores": {"overall": {"value": 78, "qualifierKey": "FAIR"}},
-                                  "averageRespirationValue": 14.2},
-                "avgOvernightHrv": 42 if bad else 55 + 6 * math.sin(s),
-                "restingHeartRate": 58 if bad else 52 + s % 3, "bodyBatteryChange": 55})
+                "calendarDate": d, "sleepTimeSeconds": 25200 + (s % 5) * 600, "deepSleepSeconds": 5400,
+                "lightSleepSeconds": 14400, "remSleepSeconds": 5400, "awakeSleepSeconds": 900,
+                "sleepStartTimestampLocal": end_ms - 7 * 3600_000, "sleepEndTimestampLocal": end_ms,
+                "sleepScores": {"overall": {"value": 78, "qualifierKey": "FAIR"}},
+                "averageRespirationValue": 14.2, "avgSleepStress": 18.0, "avgHeartRate": 55.0})
         if path.startswith("/hrv-service/hrv/"):
-            return httpx.Response(200, json={"hrvSummary": {"lastNightAvg": 50, "weeklyAvg": 54, "status": "BALANCED",
-                                                            "baseline": {"balancedLow": 48, "balancedUpper": 62}}})
+            d = path.rsplit("/", 1)[-1]
+            bad = d == TODAY.isoformat()
+            return httpx.Response(200, json={"hrvSummary": {
+                "calendarDate": d, "lastNightAvg": 42 if bad else round(55 + 6 * math.sin(_seed(d))),
+                "weeklyAvg": 54, "status": "BALANCED", "baseline": {"balancedLow": 48, "balancedUpper": 62}}})
         if path == "/wellness-service/wellness/dailyHeartRate":
             base = int(dt.datetime.combine(dt.date.fromisoformat(q["date"]), dt.time(0), tzinfo=dt.timezone.utc).timestamp() * 1000)
             return httpx.Response(200, json={"heartRateValues": [[base + i * 120_000, 60 + i % 30] for i in range(720)]})
