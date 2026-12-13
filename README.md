@@ -1,13 +1,13 @@
 # peppermint-health-mcp
 
-A self-hosted health data hub. Peppermint pulls your Garmin data (and, from M2 on, Apple Health) into one SQLite file on a machine you own. Claude reads it over MCP, on the web, your phone or the desktop app. A web dashboard is planned for M3.
+A self-hosted health data hub. Peppermint pulls your Garmin data (and, from M2 on, Apple Health) into one SQLite file on a machine you own. Claude reads it over MCP, on the web, your phone or the desktop app. You can see the same numbers in a web dashboard at `/app`.
 
 > Status: **M1 (pre-release, personal use)**. The Garmin Personal API mappings follow Garmin Connect's response shapes and are still being verified against a real account.
 
 ```
 Garmin Personal API ─┐                                  ┌─ /mcp  → Claude (web, phone, desktop)
 Apple Health (M2) ───┼─► adapters ─► SQLite ─► service ─┤
-history import ──────┘   (one per source)  (one file)   └─ /app  → browser dashboard (M3)
+history import ──────┘   (one per source)  (one file)   └─ /app  → web dashboard
 ```
 
 ## Quick start (Mac mini or any always-on machine)
@@ -31,6 +31,12 @@ Then in Claude, go to **Settings → Connectors → Add custom connector** and e
 Why a public address: claude.ai connectors are called from Anthropic's servers, not from your device, so a tailnet-only address cannot work. Tailscale Funnel exposes only the port you name, and every request still needs an OAuth token that only the owner password can approve. Any HTTPS tunnel with a fixed address works (Cloudflare Tunnel with your own domain, ngrok static domain). Quick tunnels with a new address on every restart break the connector.
 
 For local-only use with Claude Desktop or Claude Code, run `peppermint serve`. It uses stdio and needs no password.
+
+## Dashboard
+
+Open `https://<your-public-host>/app` and sign in with the owner password. It has four pages: **Today** (readiness and what goes into it, last night's sleep stages, HRV, Body Battery, training form), **Trends** (HRV, resting HR, sleep and steps over 30 days to a year, each with a 7-day average), **Training** (fitness, fatigue and form, and weekly load by sport) and **Workouts** (filter by sport, monthly counts, every session with flags for probable junk).
+
+Every number comes from the same service the MCP tools use, so the dashboard and Claude always agree. Charts are SVG drawn on the server; the page loads nothing from third parties. Hover or tap a chart for exact values, and open "Show data" for the table. Sessions last 30 days. `set-password` and `revoke-all` end all of them.
 
 ## Tools (15, all read-only except `sync_now`)
 

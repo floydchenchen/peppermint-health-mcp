@@ -68,6 +68,10 @@ def build_server(app: App, public_url: str | None = None, password_hash: str | N
                     instructions=INSTRUCTIONS, auth_server_provider=provider, auth=auth)
     register_tools(mcp, app.service, app.runner)
 
+    from .web import register_web
+
+    register_web(mcp, app)  # /app dashboard (owner-password sign-in, separate from OAuth)
+
     if provider:
         @mcp.custom_route("/login", methods=["GET", "POST"], include_in_schema=False)
         async def login(request: Request):

@@ -289,8 +289,7 @@ class HealthService:
             summary["without_flagged"] = {"count": len(ok), "total_hours": hours(ok), "total_load": load(ok)}
         if short:
             summary["left_out_very_short"] = len(short)
-        if workout_type:
-            summary["sports_in_range"] = all_sports  # so a near miss (e.g. table_tennis) is visible
+        summary["sports_in_range"] = all_sports  # so a near miss (e.g. table_tennis) is visible
         shown = list(reversed(ws[-limit:])) if limit else []
         out = {"start": s, "end": e, "summary": summary, "workouts": [self.workout_view(w) for w in shown]}
         if len(shown) < len(ws):

@@ -167,6 +167,8 @@ def cmd_revoke_all(a, s: Settings):
 
     p = OwnerOAuthProvider(s.auth_state, "http://x", "http://x/mcp", "", s.allowed_redirect_prefixes)
     print(f"Revoked {p.revoke_all()} tokens.")
+    s.update_secrets(web_epoch=int(s.read_secrets().get("web_epoch", 0)) + 1)  # ends dashboard sessions too
+    print("Signed out every dashboard session.")
 
 
 def main(argv=None):
