@@ -104,14 +104,14 @@ def test_merge_priority_and_workout_dedupe(app):
     st.upsert("daily", [{"source": "apple_health", "date": "2026-12-10", "steps": 1, "avg_spo2": 97}])
     mcp, _ = build_server(app)
     w = call(mcp, "list_workouts", start="2026-12-10", end="2026-12-10")
-    assert w["count"] == 2
+    assert w["summary"]["count"] == 2
     tennis = [x for x in w["workouts"] if x["type"] == "tennis"][0]
     assert tennis["source"] == "garmin" and tennis["also_from"] == ["apple_health"]
     d = call(mcp, "get_daily_metrics", start="2026-12-10", end="2026-12-10")["days"][0]
     assert d["steps"] > 1  # garmin wins
     assert d["avg_spo2"] == 97 and d["sources"] == ["garmin", "apple_health"]  # gap filled from apple
     only_apple = call(mcp, "list_workouts", start="2026-12-10", end="2026-12-10", source="apple_health")
-    assert only_apple["count"] == 2
+    assert only_apple["summary"]["count"] == 2
 
 
 def test_resync_is_idempotent(app):
@@ -186,7 +186,7 @@ def test_workout_view_hides_noise_for_non_distance_sports(app):
          "duration_s": 1800, "moving_s": 1780, "distance_m": 6000, "avg_speed_mps": 3.333},
     ])
     w = {x["type"]: x for x in app.service.workouts("2026-12-08", "2026-12-09")["workouts"]}
-    assert not {"distance_km", "avg_pace_min_km", "moving_min"} & w["tennis_v2"].keys()
+    assert not {"distance_km", "avg_pace_min_km", "moving_min"} & w["tennis"].keys()
     assert w["running"]["distance_km"] == 6 and w["running"]["avg_pace_min_km"] == "5:00" and w["running"]["moving_min"]
 
 
@@ -202,3 +202,37 @@ def test_body_view_is_clean(app):
                                "weight_kg": 70.03, "bmi": 22.103899943830086}])
     m = app.service.body("2026-12-01", "2026-12-12")["measurements"][0]
     assert m == {"source": "garmin", "date": "2026-12-05", "weight_kg": 70.03, "bmi": 22.1}
+
+
+def _w(sid, type_, date, mins, hr=130):
+    return {"source": "garmin", "source_id": sid, "type": type_, "start_local": f"{date} 18:00:00", "date": date,
+            "duration_s": mins * 60, "avg_hr": hr}
+
+
+def test_list_workouts_sport_match_summary_and_flags(app):
+    app.store.upsert("workout", [
+        _w("t1", "tennis_v2", "2025-01-10", 90), _w("t2", "tennis_v2", "2026-06-10", 80),
+        _w("tt", "table_tennis", "2026-03-08", 45), _w("s", "strength_training", "2026-06-11", 60),
+        _w("oops", "tennis_v2", "2026-07-17", 0.1),                 # started by mistake
+        _w("left", "tennis_v2", "2026-07-18", 336, hr=104),         # watch left running
+    ])
+    r = app.service.workouts("2024-12-13", "2026-12-12", "tennis", limit=2)  # ~2 years in one call
+    s = r["summary"]
+    assert s["count"] == 3 and s["left_out_very_short"] == 1 and s["flagged"] == 2
+    assert s["sports_in_range"]["table_tennis"] == 1 and s["by_month"]["2026-06"]["count"] == 1
+    assert [w["type"] for w in r["workouts"]] == ["tennis", "tennis"] and "Showing the most recent 2 of 4" in r["workouts_note"]
+    assert "left running" in r["workouts"][-1]["flags"][0]
+    assert app.service.workouts("2024-12-13", "2026-12-12", "strength")["summary"]["count"] == 1
+    assert app.service.workouts("2024-12-13", "2026-12-12", "tennis", limit=0)["workouts"] == []
+
+
+def test_readiness_notes_training_already_done_today(app):
+    backfill(app, 30)
+    app.store.upsert("workout", [_w("today", "strength_training", "2026-12-12", 70)])
+    r = app.service.readiness(None)
+    t = r["already_trained_today"]
+    assert any(x.startswith("strength_training 70") for x in t["workouts"]) and t["load"] > 0
+    assert "load_note" in r["components"]["training_form"]
+    assert "load_note" in app.service.daily_overview(None)["training_form"]
+    assert "estimated" in app.service.compare_periods("training_load", "2026-11-01", "2026-11-15",
+                                                      "2026-11-16", "2026-11-30")["note"]

@@ -44,8 +44,10 @@ def register_tools(server: Any, svc: HealthService, runner: SyncRunner) -> None:
 
     @tool(title="Readiness")
     async def get_readiness(date: DateArg = None) -> dict:
-        """'Should I train hard today?' A transparent 0-100 score: last night's HRV, resting HR and sleep
-        vs your own previous 28 nights, plus training form. Lists each component and red flags.
+        """'Should I train hard today?' A transparent 0-100 morning-readiness score: last night's HRV,
+        resting HR and sleep vs your own previous 28 nights, plus training form. Lists each component
+        and red flags. If you already trained today, already_trained_today says so (the score does not
+        include it).
         A heuristic, not medical advice."""
         return svc.readiness(date)
 
@@ -57,7 +59,9 @@ def register_tools(server: Any, svc: HealthService, runner: SyncRunner) -> None:
 
     @tool(title="HRV")
     async def get_hrv(start: StartArg = None, end: EndArg = None, source: SourceArg = None) -> dict:
-        """Nightly heart-rate variability with weekly average, personal baseline band and status."""
+        """Nightly heart-rate variability with weekly average, Garmin's balanced baseline band
+        (baseline_low/high) and Garmin's status (from the live API; older imported nights have
+        only the nightly average)."""
         return svc.hrv(start, end, source)
 
     @tool(title="Daily metrics")
@@ -77,12 +81,17 @@ def register_tools(server: Any, svc: HealthService, runner: SyncRunner) -> None:
     @tool(title="List workouts")
     async def list_workouts(
         start: StartArg = None, end: EndArg = None,
-        workout_type: Annotated[str | None, Field(description="e.g. tennis, running, strength")] = None,
+        workout_type: Annotated[str | None, Field(description="Sport, e.g. tennis, running, strength. Matches the "
+                                                              "sport and its sub-types, not look-alikes (tennis != table_tennis).")] = None,
         source: SourceArg = None,
+        limit: Annotated[int, Field(ge=0, le=200, description="How many workouts to list (most recent). 0 = summary only.")] = 30,
     ) -> dict:
-        """Workouts in a range, the same session from two sources shown once: type, duration,
-        distance, pace, HR, training load, training effect, HR-zone minutes."""
-        return svc.workouts(start, end, workout_type, source)
+        """Workouts in a range (up to ~3 years), the same session from two sources shown once.
+        `summary` covers every match: count, hours, load, per-month counts. Use it for
+        'how many / how much' questions. `workouts` lists the most recent ones in detail
+        (type, duration, distance/pace for distance sports, HR, load, HR-zone minutes, flags
+        for sessions that are probably not real training)."""
+        return svc.workouts(start, end, workout_type, source, limit)
 
     @tool(title="Workout detail")
     async def get_workout(workout_id: Annotated[str, Field(description="Id from list_workouts, e.g. garmin:123")]) -> dict:

@@ -11,6 +11,7 @@ from . import analytics as A
 from .store import Store
 
 MAX_RANGE_DAYS = 400
+WORKOUT_RANGE_DAYS = 1100  # ~3 years: list_workouts summarizes, so long ranges stay small
 PMC_WARMUP_DAYS = 365  # CTL (42-day EWMA) needs ~1 year to forget its zero start
 
 TREND_METRICS: dict[str, tuple[str, str]] = {
@@ -102,7 +103,7 @@ class HealthService:
         dist = A.is_distance_sport(w.get("type"))
         pace = dist and any(k in str(w.get("type")).lower() for k in A.PACE_SPORTS)
         out = {
-            "id": f"{w['source']}:{w['source_id']}", "type": w.get("type"), "name": w.get("name"),
+            "id": f"{w['source']}:{w['source_id']}", "type": A.sport(w.get("type")), "name": w.get("name"),
             "start_local": w.get("start_local"), "duration_min": A.secs_to_min(w.get("duration_s")),
             "moving_min": A.secs_to_min(w.get("moving_s")) if dist else None,
             "distance_km": A.rnd(w["distance_m"] / 1000, 2) if dist and w.get("distance_m") else None,
@@ -115,6 +116,7 @@ class HealthService:
             "elevation_gain_m": A.rnd(w.get("elevation_gain_m"), 0),
             "hr_zone_min": [A.secs_to_min(z) or 0 for z in w["hr_zones_s"]] if isinstance(w.get("hr_zones_s"), list) else None,
             "source": w["source"], "also_from": w.get("also_from"),
+            "flags": A.workout_flags(w) or None,
         }
         return A.drop_none(out)
 
@@ -187,7 +189,7 @@ class HealthService:
             "day": self.daily_rows(d, d)[0],
             "last_night_sleep": self.sleep_nights(d, d)[0],
             "hrv": self.hrv(d, d)["nights"][0],
-            "training_form": self.pmc(d, d)[-1],
+            "training_form": {**self.pmc(d, d)[-1], "load_note": A.LOAD_NOTE},
             "workouts": [self.workout_view(w) for w in self.with_loads(self.store.workouts(d, d))],
         }
 
@@ -201,6 +203,15 @@ class HealthService:
         result = A.compute_readiness(conv(today), [conv(n) for n in hist], form)
         result["date"] = d
         result["last_night"] = today
+        done = [w for w in self.with_loads(self.store.workouts(d, d)) if not A.workout_flags(w)]
+        if done:
+            result["already_trained_today"] = {
+                "workouts": [f"{A.sport(w.get('type'))} {A.secs_to_min(w.get('duration_s'))} min at "
+                             f"{str(w.get('start_local'))[11:16]}" for w in done],
+                "load": round(sum(w.get("load") or 0 for w in done)),
+                "note": "The score is last night's recovery (morning readiness). Today's training is not in it: "
+                        "weigh it in before advising another hard session today.",
+            }
         return result
 
     def sleep(self, start=None, end=None, source=None) -> dict:
@@ -244,12 +255,38 @@ class HealthService:
                  "avg": round(statistics.fmean(vs), 1), "min": min(vs), "max": max(vs)} for b, vs in sorted(buckets.items())]
         return {"date": d, "heart_rate": rows, "note": "local time; only recently synced days keep intraday data"}
 
-    def workouts(self, start=None, end=None, workout_type=None, source=None) -> dict:
-        s, e = self.span(start, end, default_days=14)
-        rows = [self.workout_view(w) for w in self.with_loads(self.store.workouts(s, e, source))]
+    def workouts(self, start=None, end=None, workout_type=None, source=None, limit: int = 30) -> dict:
+        s, e = self.span(start, end, default_days=14, max_days=WORKOUT_RANGE_DAYS)
+        ws = self.with_loads(self.store.workouts(s, e, source))
+        all_sports: dict[str, int] = {}
+        for w in ws:
+            all_sports[A.sport(w.get("type")) or "other"] = all_sports.get(A.sport(w.get("type")) or "other", 0) + 1
         if workout_type:
-            rows = [r for r in rows if workout_type.lower() in str(r.get("type", "")).lower()]
-        return {"count": len(rows), "workouts": rows}
+            ws = [w for w in ws if A.sport_matches(w.get("type"), workout_type)]
+        real = [w for w in ws if not any("very short" in f for f in A.workout_flags(w))]
+        by_month: dict[str, dict] = {}
+        for w in real:
+            m = by_month.setdefault(str(w["date"])[:7], {"count": 0, "hours": 0.0, "load": 0.0})
+            m["count"] += 1
+            m["hours"] += (w.get("duration_s") or 0) / 3600
+            m["load"] += w.get("load") or 0
+        summary = {
+            "count": len(real),
+            "total_hours": round(sum((w.get("duration_s") or 0) for w in real) / 3600, 1),
+            "total_load": round(sum(w.get("load") or 0 for w in real)),
+            "left_out_very_short": len(ws) - len(real),
+            "flagged": sum(bool(A.workout_flags(w)) for w in ws),
+            "by_month": {k: {"count": v["count"], "hours": round(v["hours"], 1), "load": round(v["load"])}
+                         for k, v in sorted(by_month.items())},
+        }
+        if workout_type:
+            summary["sports_in_range"] = all_sports  # so a near miss (e.g. table_tennis) is visible
+        shown = ws[-limit:] if limit else []
+        out = {"start": s, "end": e, "summary": summary, "workouts": [self.workout_view(w) for w in shown]}
+        if len(shown) < len(ws):
+            out["workouts_note"] = (f"Showing the most recent {len(shown)} of {len(ws)}. The summary covers all of "
+                                    f"them; narrow start/end or raise limit to list others.")
+        return out
 
     def workout(self, workout_id: str) -> dict:
         source, _, sid = workout_id.partition(":")
@@ -275,7 +312,7 @@ class HealthService:
         for w in ws:
             d = dt.date.fromisoformat(w["date"])
             wk = (d - dt.timedelta(days=d.weekday())).isoformat()
-            b = weeks.setdefault(wk, {}).setdefault(w.get("type") or "other", {"count": 0, "hours": 0.0, "km": 0.0, "load": 0.0})
+            b = weeks.setdefault(wk, {}).setdefault(A.sport(w.get("type")) or "other", {"count": 0, "hours": 0.0, "km": 0.0, "load": 0.0})
             b["count"] += 1
             b["hours"] += (w.get("duration_s") or 0) / 3600
             b["km"] += (w.get("distance_m") or 0) / 1000 if A.is_distance_sport(w.get("type")) else 0
@@ -339,7 +376,10 @@ class HealthService:
         a, b = stats(a_start, a_end), stats(b_start, b_end)
         diff = None if a["mean"] is None or b["mean"] is None else round(b["mean"] - a["mean"], 2)
         pct = None if diff is None or not a["mean"] else round(100 * diff / a["mean"], 1)
-        return {"metric": metric, "period_a": a, "period_b": b, "change_b_minus_a": diff, "change_pct": pct}
+        out = {"metric": metric, "period_a": a, "period_b": b, "change_b_minus_a": diff, "change_pct": pct}
+        if metric == "training_load":
+            out["note"] = "Daily training load (rest days count as 0). x7 for a weekly figure. " + A.LOAD_NOTE
+        return out
 
     def coverage(self) -> dict:
         st = self.store

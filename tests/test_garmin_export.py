@@ -111,7 +111,7 @@ def test_import_feeds_the_tools(app, export_zip):
     import_garmin_export(app.store, export_zip)
     mcp, _ = build_server(app)
     w = call(mcp, "list_workouts", start="2024-04-01", end="2024-04-02")
-    assert w["count"] == 1 and w["workouts"][0]["type"] == "running"
+    assert w["summary"]["count"] == 1 and w["workouts"][0]["type"] == "running"
 
 
 def test_not_an_export(app, tmp_path):

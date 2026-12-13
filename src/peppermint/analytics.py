@@ -234,6 +234,38 @@ ACTIVITY_FIELDS = {
 }
 
 
+LOAD_NOTE = ("Load is estimated as Banister TRIMP from average HR where Garmin gives none (always, for "
+             "Garmin's Personal API and data export). Similar scale to Garmin's load, not the same number; "
+             "it undercounts strength work. Tell the user it is an estimate.")
+
+
+def sport(activity_type: Any) -> str | None:
+    """Garmin's type key without version suffixes: 'tennis_v2' -> 'tennis'."""
+    if not activity_type:
+        return None
+    t = str(activity_type).lower()
+    while len(t) > 3 and t[-3:-1] == "_v" and t[-1].isdigit():
+        t = t[:-3]
+    return t
+
+
+def sport_matches(activity_type: Any, query: str) -> bool:
+    """'tennis' matches tennis/tennis_v2 but not table_tennis; 'strength' matches strength_training."""
+    t, q = sport(activity_type) or "", sport(query.strip().replace(" ", "_")) or ""
+    return bool(q) and (t == q or t.startswith(q + "_"))
+
+
+def workout_flags(w: dict) -> list[str]:
+    """Sessions that are probably not real training, so counts and load can be read with care."""
+    flags = []
+    d, hr = num(w.get("duration_s")), num(w.get("avg_hr"))
+    if d is not None and d < 120:
+        flags.append("very short (<2 min): probably started by mistake; left out of summary counts")
+    if d is not None and d > 3 * 3600 and hr is not None and hr < 110 and not is_distance_sport(w.get("type")):
+        flags.append("long with low HR: the watch was probably left running; duration and load are inflated")
+    return flags
+
+
 DISTANCE_SPORTS = ("run", "walk", "hik", "cycl", "bik", "rid", "swim", "row", "ski", "paddl")
 PACE_SPORTS = ("run", "walk", "hik")
 
@@ -439,7 +471,8 @@ def compute_readiness(today: dict, history: list[dict], form_tsb: float | None) 
         "last_night": today.get("avg_overnight_hrv"),
         "baseline_mean": mean(hrv_s),
         "z": rnd(z_hrv, 2),
-        "why": "Higher overnight HRV than your norm = better recovered.",
+        "why": "Higher overnight HRV than your norm = better recovered. baseline_mean is the mean of your "
+               "previous 28 nights here, not Garmin's balanced range (get_hrv baseline_low/high).",
     }
     comps["resting_hr"] = {
         "weight": 0.20,
@@ -467,6 +500,7 @@ def compute_readiness(today: dict, history: list[dict], form_tsb: float | None) 
         "score": None if form_tsb is None else max(0.0, min(100.0, 60 + 2 * form_tsb)),
         "form_tsb": form_tsb,
         "why": "Form = fitness - fatigue. Very negative = carrying a lot of recent load.",
+        "load_note": LOAD_NOTE,
     }
 
     used = {k: c for k, c in comps.items() if c["score"] is not None}
