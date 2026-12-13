@@ -71,7 +71,7 @@ def register_tools(server: Any, svc: HealthService, runner: SyncRunner) -> None:
         date: DateArg = None,
         bucket_minutes: Annotated[int, Field(ge=5, le=120)] = 30,
     ) -> dict:
-        """Heart rate through one day in buckets (UTC). Only recent days keep intraday data."""
+        """Heart rate through one day in buckets (local time). Only recent days keep intraday data."""
         return svc.intraday_heart_rate(date, bucket_minutes)
 
     @tool(title="List workouts")

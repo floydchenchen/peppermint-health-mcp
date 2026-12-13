@@ -176,3 +176,29 @@ def test_athletedata_import(app, tmp_path):
     assert n[1]["hrv_avg"] == 45 and n[1]["sleep_hours"] == 6.8
     w = app.service.workouts("2026-12-11", "2026-12-11")["workouts"][0]
     assert w["type"] == "strength_training" and w["start_local"].startswith("2026-12-11")
+
+
+def test_workout_view_hides_noise_for_non_distance_sports(app):
+    app.store.upsert("workout", [
+        {"source": "garmin", "source_id": "t", "type": "tennis_v2", "start_local": "2026-12-08 21:00:00", "date": "2026-12-08",
+         "duration_s": 3520, "moving_s": 204, "distance_m": 190, "avg_speed_mps": 0.055},
+        {"source": "garmin", "source_id": "r", "type": "running", "start_local": "2026-12-09 07:00:00", "date": "2026-12-09",
+         "duration_s": 1800, "moving_s": 1780, "distance_m": 6000, "avg_speed_mps": 3.333},
+    ])
+    w = {x["type"]: x for x in app.service.workouts("2026-12-08", "2026-12-09")["workouts"]}
+    assert not {"distance_km", "avg_pace_min_km", "moving_min"} & w["tennis_v2"].keys()
+    assert w["running"]["distance_km"] == 6 and w["running"]["avg_pace_min_km"] == "5:00" and w["running"]["moving_min"]
+
+
+def test_backfill_records_sync_state_and_key_expiry(app):
+    app.settings.update_config(garmin_key_expires="2027-12-12")
+    backfill(app, 2)
+    g = app.service.coverage()["garmin"]
+    assert g["last_sync"] and g["key_expires"] == "2027-12-12" and g["last_counts"]["daily"] == 2
+
+
+def test_body_view_is_clean(app):
+    app.store.upsert("body", [{"source": "garmin", "ts": "1796488854004", "date": "2026-12-05",
+                               "weight_kg": 70.03, "bmi": 22.103899943830086}])
+    m = app.service.body("2026-12-01", "2026-12-12")["measurements"][0]
+    assert m == {"source": "garmin", "date": "2026-12-05", "weight_kg": 70.03, "bmi": 22.1}

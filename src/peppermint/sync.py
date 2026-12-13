@@ -70,7 +70,11 @@ class SyncRunner:
         if g is None:
             raise RuntimeError("Garmin not configured (run: peppermint garmin set-key)")
         with self._lock:
-            return g.sync_days(start, end)
+            counts = g.sync_days(start, end)
+        self.store.set_state("garmin", "last_sync", dt.datetime.now().isoformat(timespec="seconds"))
+        self.store.set_state("garmin", "last_counts", counts)
+        self._check_key_expiry()
+        return counts
 
     def _check_key_expiry(self) -> None:
         exp = self.settings.read_config().get("garmin_key_expires")

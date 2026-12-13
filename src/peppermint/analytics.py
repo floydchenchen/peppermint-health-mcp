@@ -234,6 +234,17 @@ ACTIVITY_FIELDS = {
 }
 
 
+DISTANCE_SPORTS = ("run", "walk", "hik", "cycl", "bik", "rid", "swim", "row", "ski", "paddl")
+PACE_SPORTS = ("run", "walk", "hik")
+
+
+def is_distance_sport(activity_type: Any) -> bool:
+    """Distance, pace and moving time mean something for these; for tennis, lifting or
+    climbing they are GPS/accelerometer noise (e.g. tennis: 0.2 km, 'moving' 3 of 60 min)."""
+    t = str(activity_type or "").lower()
+    return any(k in t for k in DISTANCE_SPORTS)
+
+
 def pace_min_per_km(speed_mps: Any) -> str | None:
     v = num(speed_mps)
     if not v or v <= 0:

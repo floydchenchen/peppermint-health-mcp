@@ -99,12 +99,14 @@ class HealthService:
 
     @staticmethod
     def workout_view(w: dict) -> dict:
+        dist = A.is_distance_sport(w.get("type"))
+        pace = dist and any(k in str(w.get("type")).lower() for k in A.PACE_SPORTS)
         out = {
             "id": f"{w['source']}:{w['source_id']}", "type": w.get("type"), "name": w.get("name"),
             "start_local": w.get("start_local"), "duration_min": A.secs_to_min(w.get("duration_s")),
-            "moving_min": A.secs_to_min(w.get("moving_s")),
-            "distance_km": A.rnd((w.get("distance_m") or 0) / 1000, 2) if w.get("distance_m") else None,
-            "avg_pace_min_km": A.pace_min_per_km(w.get("avg_speed_mps")) if w.get("distance_m") else None,
+            "moving_min": A.secs_to_min(w.get("moving_s")) if dist else None,
+            "distance_km": A.rnd(w["distance_m"] / 1000, 2) if dist and w.get("distance_m") else None,
+            "avg_pace_min_km": A.pace_min_per_km(w.get("avg_speed_mps")) if pace and w.get("distance_m") else None,
             "avg_hr": A.rnd(w.get("avg_hr"), 0), "max_hr": A.rnd(w.get("max_hr"), 0),
             "calories": A.rnd(w.get("calories"), 0),
             "training_load": A.rnd(w.get("load", w.get("training_load")), 0),
@@ -276,7 +278,7 @@ class HealthService:
             b = weeks.setdefault(wk, {}).setdefault(w.get("type") or "other", {"count": 0, "hours": 0.0, "km": 0.0, "load": 0.0})
             b["count"] += 1
             b["hours"] += (w.get("duration_s") or 0) / 3600
-            b["km"] += (w.get("distance_m") or 0) / 1000
+            b["km"] += (w.get("distance_m") or 0) / 1000 if A.is_distance_sport(w.get("type")) else 0
             b["load"] += w.get("load") or 0
             missing += w.get("load") is None
         weekly = [
@@ -300,7 +302,8 @@ class HealthService:
 
     def body(self, start=None, end=None) -> dict:
         s, e = self.span(start, end, default_days=90)
-        rows = [A.drop_none({k: v for k, v in r.items() if k not in ("updated_at",)}) for r in self.store.body(s, e)]
+        rows = [A.drop_none({k: (A.rnd(v, 1) if k in ("bmi", "body_fat_pct", "body_water_pct") else v)
+                             for k, v in r.items() if k not in ("updated_at", "ts")}) for r in self.store.body(s, e)]
         return {"measurements": rows, "count": len(rows)}
 
     def metric_series(self, metric: str, start: str, end: str) -> list[tuple[str, Any]]:
