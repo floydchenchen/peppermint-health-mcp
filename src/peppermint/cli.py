@@ -1,5 +1,7 @@
 """peppermint — command line.
 
+  peppermint init                         guided setup: start here (safe to re-run)
+  peppermint doctor [--offline]           check the whole setup, say how to fix what is broken
   peppermint set-password                 owner password (approves Claude, logs into the dashboard)
   peppermint garmin set-key [--expires D]  store your Garmin Personal API key
   peppermint sync                          pull recent data now
@@ -39,35 +41,24 @@ def _app(s: Settings):
 
 
 def cmd_set_password(a, s: Settings):
-    from .auth import hash_password
+    from .onboard import IO, set_password
 
-    pw = getpass.getpass("New owner password: ")
-    if len(pw) < 10:
-        sys.exit("Use at least 10 characters: this password guards your health data on the internet.")
-    if getpass.getpass("Repeat: ") != pw:
-        sys.exit("Passwords don't match.")
-    s.update_secrets(password_hash=hash_password(pw))
+    if not set_password(s, IO()):
+        sys.exit("Password not changed.")
     print(f"Saved (hashed) in {s.secrets_file}")
-    from .launchd import restart_if_installed
-
-    msg = restart_if_installed()  # the server reads the password at start
-    if msg:
-        print(msg)
 
 
 def cmd_garmin_set_key(a, s: Settings):
-    from .sources.garmin_personal import GarminPersonalClient, GarminPersonalError
+    from .onboard import save_garmin_key
+    from .sources.garmin_personal import GarminPersonalError
 
     key = os.environ.get("GARMIN_PERSONAL_API_KEY") or getpass.getpass("Garmin Personal API key (hidden): ")
-    c = GarminPersonalClient(key, is_cn=s.garmin_is_cn)
     try:
-        c._exchange()
+        save_garmin_key(s, key, a.expires)
     except GarminPersonalError as e:
         sys.exit(str(e))
-    s.update_secrets(garmin_personal_api_key=key.strip(), garmin_token={"token": c._token, "exp": c._exp})
-    if a.expires:
-        dt.date.fromisoformat(a.expires)
-        s.update_config(garmin_key_expires=a.expires)
+    except ValueError:
+        sys.exit("--expires must be YYYY-MM-DD")
     print("Key works and is saved (owner-only file). Next: peppermint sync")
 
 
@@ -134,7 +125,7 @@ def cmd_service(a, s: Settings):
     from . import launchd
 
     if a.scmd == "install":
-        print(launchd.install(s, a.port, a.public_url))
+        print(launchd.install(s, a.port, a.public_url, replace_other=a.replace))
     elif a.scmd == "uninstall":
         print(launchd.uninstall())
     else:
@@ -149,43 +140,29 @@ def cmd_brief(a, s: Settings):
     print(b["title"] + "\n" + b["text"])
     if a.send:
         ok = brief.send(s, app.store, app.service)
-        print("\nSent." if ok else "\nNot sent: no channel set. Add alert_url to config.json (see README).")
+        print("\nSent." if ok else "\nNot sent: no phone channel. Run: peppermint telegram setup")
 
 
 def cmd_telegram_setup(a, s: Settings):
-    import time
+    from .onboard import IO, telegram_setup
 
-    from . import alerts
+    if not telegram_setup(s, IO()):
+        sys.exit(1)
 
-    print("1. In Telegram, open @BotFather, send /newbot, and follow the steps.")
-    print("2. BotFather gives you a token like 123456:ABC... Paste it below (it stays hidden).")
-    token = (os.environ.get("PEPPERMINT_TELEGRAM_TOKEN") or getpass.getpass("Bot token: ")).strip()
-    try:
-        bot = alerts.telegram_api(token, "getMe")
-    except Exception:  # noqa: BLE001 - never echo the token or a URL that holds it
-        sys.exit("Telegram did not accept that token. Copy it again from BotFather and retry.")
-    name = bot.get("username")
-    print(f"\n3. Now open https://t.me/{name} in Telegram, tap Start (or send any message). Waiting up to 2 minutes...")
-    chat, deadline, offset = None, time.time() + 120, None
-    while time.time() < deadline and not chat:
-        updates = alerts.telegram_api(token, "getUpdates", {"timeout": 20, **({"offset": offset} if offset else {})}, timeout=30)
-        for u in updates:
-            offset = u["update_id"] + 1
-            msg = u.get("message") or {}
-            if (msg.get("chat") or {}).get("type") == "private":
-                chat = str(msg["chat"]["id"])
-    if not chat:
-        sys.exit(f"No message reached @{name} in 2 minutes. Run this again and message the bot while it waits.")
-    alerts.telegram_send(token, chat, "Peppermint is connected",
-                         "Morning briefs and data alerts will come here. Reply is not needed.")
-    s.update_secrets(telegram_bot_token=token)
-    s.update_config(telegram_chat_id=chat)
-    print(f"Connected to @{name}. A test message is in your chat. The token is saved in {s.secrets_file} (owner-only).")
-    from .launchd import restart_if_installed
 
-    msg = restart_if_installed()
-    if msg:
-        print(msg)
+def cmd_init(a, s: Settings):
+    from . import doctor, onboard
+
+    checks = onboard.run(s, port=a.port)
+    sys.exit(1 if any(c.status == doctor.FAIL for c in checks) else 0)
+
+
+def cmd_doctor(a, s: Settings):
+    from . import doctor
+
+    checks = doctor.run(_app(s), online=not a.offline, port=a.port)
+    print(doctor.to_json(checks) if a.json else doctor.render(checks))
+    sys.exit(1 if any(c.status == doctor.FAIL for c in checks) else 0)
 
 
 def cmd_check(a, s: Settings):
@@ -223,6 +200,14 @@ def cmd_revoke_all(a, s: Settings):
 def main(argv=None):
     ap = argparse.ArgumentParser(prog="peppermint", description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     sub = ap.add_subparsers(dest="cmd", required=True)
+    p = sub.add_parser("init", help="guided setup, start here")
+    p.add_argument("--port", type=int, default=int(os.environ.get("PORT", 8765)))
+    p.set_defaults(fn=cmd_init)
+    p = sub.add_parser("doctor", help="check the whole setup and say how to fix what is broken")
+    p.add_argument("--offline", action="store_true", help="local checks only")
+    p.add_argument("--json", action="store_true")
+    p.add_argument("--port", type=int, default=int(os.environ.get("PORT", 8765)))
+    p.set_defaults(fn=cmd_doctor)
     sub.add_parser("set-password").set_defaults(fn=cmd_set_password)
 
     g = sub.add_parser("garmin").add_subparsers(dest="gcmd", required=True)
@@ -263,6 +248,7 @@ def main(argv=None):
         p.add_argument("--port", type=int, default=int(os.environ.get("PORT", 8765)))
         if name == "install":
             p.add_argument("--public-url", help="the HTTPS address Claude will use, e.g. https://mac.tailnet.ts.net")
+            p.add_argument("--replace", action="store_true", help="replace a service installed for another data folder")
         p.set_defaults(fn=cmd_service)
 
     sub.add_parser("check").set_defaults(fn=cmd_check)

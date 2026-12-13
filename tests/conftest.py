@@ -19,6 +19,9 @@ def app(tmp_path, monkeypatch, fake):
     monkeypatch.setenv("PEPPERMINT_SYNC_MINUTES", "0")
     monkeypatch.setenv("PEPPERMINT_TIMEZONE", "UTC")
     monkeypatch.setenv("PEPPERMINT_ALERTS", "0")  # no desktop notifications from the test suite
+    from peppermint import launchd
+
+    monkeypatch.setattr(launchd, "plist_path", lambda: tmp_path / "agent.plist")  # never the real service
     import peppermint.sources.garmin_personal as gp
 
     monkeypatch.setattr(gp, "MIN_INTERVAL_S", 0)

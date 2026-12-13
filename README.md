@@ -14,19 +14,26 @@ history import ──────┘   (one per source)  (one file)   └─ /ap
 
 ```bash
 git clone <repo> && cd peppermint-health-mcp && uv sync
-uv run peppermint garmin set-key --expires 2027-12-12   # key from Garmin Connect → Personal API Key
-uv run peppermint backfill --days 90                     # pull history (polite pace, ~3 requests/day of data)
-uv run peppermint import-garmin-export ~/Downloads/<id>_1.zip  # optional: older history from Garmin's "Export Your Data" zip
-uv run peppermint check                                  # see what Claude would see
-uv run peppermint set-password                           # owner password for remote access
-tailscale funnel --bg 8765                               # public HTTPS for port 8765 (first time: enable Funnel when asked)
-uv run peppermint service install --public-url https://<machine>.<tailnet>.ts.net
-uv run peppermint service status                         # running? last sync? public URL?
+uv run peppermint init      # guided setup, about 10 minutes
 ```
 
-`service install` runs Peppermint as a macOS launchd agent. It starts at login, restarts if it stops, and syncs every 30 minutes whether or not a Claude app is open. Logs go to `~/.peppermint/logs/server.log`. On Linux, run `peppermint serve --transport http --public-url ...` under systemd instead.
+`init` walks through every step and skips the ones already done, so running it again is safe and also fixes a half-finished setup:
 
-Then in Claude, go to **Settings → Connectors → Add custom connector** and enter `https://<machine>.<tailnet>.ts.net/mcp`. When the approval page opens, sign in with the owner password. The connector then works on claude.ai, the phone apps and the desktop app.
+1. **Timezone**, detected from the machine.
+2. **Garmin key**: create a Personal API Key in Garmin Connect and paste it (hidden). It is tested against Garmin before it is saved.
+3. **History**: optionally drag in Garmin's "Export Your Data" zip for past years, then pull the last 90 days from Garmin (about 3 minutes).
+4. **Owner password**, for Claude on the web and phone and for the dashboard.
+5. **Public address**: finds Tailscale on the machine and turns on Funnel for port 8765 if you agree. Your own HTTPS tunnel works too.
+6. **Always-on service** (macOS launchd).
+7. **Phone**: a Telegram bot of your own for the morning brief and alerts.
+
+It ends with `peppermint doctor` and prints the connector URL. Then in Claude, go to **Settings → Connectors → Add custom connector**, enter `https://<machine>.<tailnet>.ts.net/mcp`, and sign in with the owner password when the approval page opens. The connector then works on claude.ai, the phone apps and the desktop app.
+
+`peppermint doctor` checks the whole chain at any time (key, sync, history, password, service, public address, phone) and prints the fix for each problem. `--offline` skips the network checks and `--json` is for scripts; the exit code is 1 when something is broken.
+
+Each step is also its own command: `garmin set-key`, `backfill`, `import-garmin-export`, `set-password`, `service install --public-url ...`, `telegram setup`, `service status`.
+
+`service install` runs Peppermint as a macOS launchd agent. It starts at login, restarts if it stops, and syncs every 30 minutes whether or not a Claude app is open. Logs go to `~/.peppermint/logs/server.log`. On Linux, run `peppermint serve --transport http --public-url ...` under systemd instead.
 
 Why a public address: claude.ai connectors are called from Anthropic's servers, not from your device, so a tailnet-only address cannot work. Tailscale Funnel exposes only the port you name, and every request still needs an OAuth token that only the owner password can approve. Any HTTPS tunnel with a fixed address works (Cloudflare Tunnel with your own domain, ngrok static domain). Quick tunnels with a new address on every restart break the connector.
 

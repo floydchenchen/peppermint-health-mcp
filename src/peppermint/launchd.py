@@ -49,14 +49,33 @@ def build_plist(s: Settings, port: int) -> dict:
     }
 
 
+def installed_home() -> Path | None:
+    """The data folder the installed service serves, or None if no service is installed."""
+    try:
+        with open(plist_path(), "rb") as f:
+            env = plistlib.load(f).get("EnvironmentVariables") or {}
+        return Path(env["PEPPERMINT_HOME"]).expanduser()
+    except (OSError, KeyError, plistlib.InvalidFileException):
+        return None
+
+
+def _same_home(s: Settings) -> bool:
+    home = installed_home()
+    return home is not None and home.resolve() == s.home.resolve()
+
+
 def _launchctl(*args: str) -> subprocess.CompletedProcess:
     return subprocess.run(["launchctl", *args], capture_output=True, text=True)
 
 
-def install(s: Settings, port: int, public_url: str | None) -> str:
+def install(s: Settings, port: int, public_url: str | None, replace_other: bool = False) -> str:
     if sys.platform != "darwin":
         raise SystemExit("`peppermint service` is for macOS (launchd). On Linux, run `peppermint serve "
                          "--transport http` under systemd or your platform's process manager.")
+    other = installed_home()
+    if other is not None and not _same_home(s) and not replace_other:
+        raise SystemExit(f"A service for another data folder ({other}) is already installed; there is one per "
+                         "user. Run `peppermint service uninstall` first if you mean to replace it.")
     if public_url:
         s.update_config(public_url=public_url.rstrip("/"))
     url = public_url or s.read_config().get("public_url") or s.public_url
@@ -85,9 +104,10 @@ def install(s: Settings, port: int, public_url: str | None) -> str:
             f"Logs: {s.home / 'logs' / 'server.log'}\nCheck with: peppermint service status")
 
 
-def restart_if_installed() -> str | None:
-    """Restart the running service so it picks up a new password or config."""
-    if sys.platform != "darwin" or not plist_path().exists():
+def restart_if_installed(s: Settings) -> str | None:
+    """Restart the running service so it picks up a new password or config. Only the
+    service that serves this data folder: a test folder must not restart the real one."""
+    if sys.platform != "darwin" or not _same_home(s):
         return None
     r = _launchctl("kickstart", "-k", f"{_domain()}/{LABEL}")
     return "Restarted the running service." if r.returncode == 0 else \
