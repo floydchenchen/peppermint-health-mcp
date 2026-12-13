@@ -77,12 +77,12 @@ uv run peppermint init
 | Step | What happens |
 |---|---|
 | 1. Timezone | Detected from your Mac. You confirm it. |
-| 2. Garmin key | You paste the key (it is not shown). Peppermint tests it with Garmin before it saves it. |
+| 2. Garmin key | In Garmin Connect: **Profile & Account → Settings → Personal API Key**. Pick 1 year and copy it (Garmin shows it only once). You paste it (it is not shown) and Peppermint tests it with Garmin before it saves it. |
 | 3. History | You can drag in Garmin's export zip for past years. Then it pulls the last 90 days (about 3 minutes). |
 | 4. Owner password | You use it to approve Claude and to open the dashboard. Only a hash is stored. |
 | 5. Public address | It finds Tailscale and, if you agree, turns on Funnel for this one port. |
 | 6. Always-on service | It starts at login, restarts itself and syncs every 30 minutes. |
-| 7. Phone | It connects a Telegram bot of your own and sends you a test message. |
+| 7. Phone | It connects a Telegram bot of your own and sends you a test message. Optionally it adds a free outside watchdog that tells you when the Mac goes offline. |
 
 At the end it checks everything and prints your connector URL.
 
@@ -95,6 +95,8 @@ https://<your-mac>.<your-tailnet>.ts.net/mcp
 ```
 
 Claude opens an approval page. Type your owner password, and you are done. The connector works on the web, on your phone and in the desktop app.
+
+Custom connectors work on every Claude plan, but the Free plan allows only one.
 
 > **Something not working?** Run `uv run peppermint doctor`. It checks every part, from your Garmin key to your phone, and tells you the command that fixes each problem.
 
@@ -130,12 +132,21 @@ You do not have to do anything: Peppermint syncs on its own. These commands are 
 | `peppermint brief --send` | Sends today's brief now |
 | `peppermint backfill --days 365` | Pulls older history from Garmin |
 | `peppermint import-garmin-export FILE.zip` | Imports Garmin's "Export Your Data" zip |
-| `peppermint garmin set-key --expires YYYY-MM-DD` | Saves a new Garmin key (Garmin shows when the old one expires) |
+| `peppermint garmin set-key --expires 365` | Saves a new Garmin key (days it lasts, or the date Garmin shows) |
 | `peppermint set-password` | Changes the owner password and signs out the dashboard |
 | `peppermint telegram setup` | Connects or replaces the Telegram bot |
+| `peppermint watchdog` | Adds an outside check that tells you when the Mac goes offline |
 | `peppermint revoke-all` | Signs out every Claude client and every dashboard session |
 
 Run them with `uv run` from the project folder, for example `uv run peppermint doctor`.
+
+### Update
+
+```bash
+git pull && uv sync && uv run peppermint service install
+```
+
+`service install` restarts the service with the new code. Your data and settings in `~/.peppermint` stay as they are.
 
 ---
 
@@ -161,6 +172,17 @@ Old numbers look just like new ones, so Peppermint tells you:
 - One failed sync while the data is still fresh is not a warning, because the next sync usually fixes it.
 
 Workouts you delete or merge in Garmin Connect are removed on the next sync too, for changes made within about 3 days. For older edits, run `peppermint backfill --start <date> --end <date>`.
+</details>
+
+<details>
+<summary><b>What if the Mac itself goes down?</b></summary>
+
+Peppermint cannot tell you that it is down, so an outside service has to. Run `peppermint watchdog`: it walks you through a free [healthchecks.io](https://healthchecks.io) check that Peppermint pings after every sync. When the pings stop for an hour, healthchecks.io sends you an email or a Telegram message.
+
+`peppermint doctor` also checks what keeps a Mac reachable:
+
+- **Sleep.** A sleeping Mac answers nothing. Set *Prevent automatic sleeping* in System Settings → Energy, or run `sudo pmset -a sleep 0`. A MacBook also sleeps when you close the lid.
+- **Power cuts.** `sudo pmset -a autorestart 1` turns the Mac back on when power returns. With FileVault on, it then waits at the login screen, and Peppermint starts only after you log in. That is how FileVault protects your disk, so the watchdog is the safe answer: it tells you when to go and log in.
 </details>
 
 <details>

@@ -4,6 +4,7 @@
   peppermint doctor [--offline]           check the whole setup, say how to fix what is broken
   peppermint set-password                 owner password (approves Claude, logs into the dashboard)
   peppermint garmin set-key [--expires D]  store your Garmin Personal API key
+  peppermint watchdog [URL]           get told when this machine goes offline
   peppermint sync                          pull recent data now
   peppermint backfill --days 365           pull older Garmin history
   peppermint import FILE.jsonl             import history from a portable JSONL file
@@ -52,14 +53,38 @@ def cmd_garmin_set_key(a, s: Settings):
     from .onboard import save_garmin_key
     from .sources.garmin_personal import GarminPersonalError
 
+    from .onboard import KEY_HOWTO, parse_expiry
+
+    try:
+        when = parse_expiry(a.expires or "", dt.date.today())
+    except ValueError:
+        sys.exit("--expires must be a number of days (30, 90, 180, 365) or YYYY-MM-DD")
+    if not os.environ.get("GARMIN_PERSONAL_API_KEY"):
+        print(KEY_HOWTO)
     key = os.environ.get("GARMIN_PERSONAL_API_KEY") or getpass.getpass("Garmin Personal API key (hidden): ")
     try:
-        save_garmin_key(s, key, a.expires)
+        save_garmin_key(s, key, when.isoformat() if when else None)
     except GarminPersonalError as e:
         sys.exit(str(e))
-    except ValueError:
-        sys.exit("--expires must be YYYY-MM-DD")
+    if not when:
+        print("Tip: add --expires 365 (or the date Garmin shows) to get reminders before the key stops working.")
     print("Key works and is saved (owner-only file). Next: peppermint sync")
+
+
+def cmd_watchdog(a, s: Settings):
+    from . import alerts
+    from .onboard import IO, watchdog_setup
+
+    if a.off:
+        s.update_config(watchdog_url=None)
+        print("Watchdog off. Delete the check at your watchdog service too, or it will report this machine as down.")
+    elif a.url:
+        if not a.url.startswith("https://") or not alerts.heartbeat(s, a.url):
+            sys.exit("That URL did not answer a ping (it must be https://).")
+        s.update_config(watchdog_url=a.url)
+        print("Saved. Peppermint pings it after every sync.")
+    elif not watchdog_setup(s, IO()):
+        sys.exit("No watchdog set.")
 
 
 def cmd_sync(a, s: Settings):
@@ -212,7 +237,7 @@ def main(argv=None):
 
     g = sub.add_parser("garmin").add_subparsers(dest="gcmd", required=True)
     p = g.add_parser("set-key")
-    p.add_argument("--expires", help="YYYY-MM-DD the key expires (for reminders)")
+    p.add_argument("--expires", help="days the key lasts (30, 90, 180, 365) or the date it expires, YYYY-MM-DD")
     p.set_defaults(fn=cmd_garmin_set_key)
 
     sub.add_parser("sync").set_defaults(fn=cmd_sync)
@@ -257,6 +282,10 @@ def main(argv=None):
     p = sub.add_parser("brief")
     p.add_argument("--send", action="store_true", help="send it now on the alert channel")
     p.set_defaults(fn=cmd_brief)
+    p = sub.add_parser("watchdog", help="get told when this machine stops answering (outside ping check)")
+    p.add_argument("url", nargs="?", help="the check's ping URL, e.g. https://hc-ping.com/<uuid>")
+    p.add_argument("--off", action="store_true")
+    p.set_defaults(fn=cmd_watchdog)
     sub.add_parser("sync-token").set_defaults(fn=cmd_sync_token)
     sub.add_parser("revoke-all").set_defaults(fn=cmd_revoke_all)
 

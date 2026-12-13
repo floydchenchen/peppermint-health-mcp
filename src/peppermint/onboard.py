@@ -67,6 +67,45 @@ def save_garmin_key(s: Settings, key: str, expires: str | None = None, transport
         s.update_config(garmin_key_expires=dt.date.fromisoformat(expires).isoformat())
 
 
+KEY_HOWTO = (
+    "  Make a key in Garmin Connect (web or phone app): Profile & Account > Settings >\n"
+    "  Personal API Key. Pick the longest expiry (1 year), then copy the key: Garmin shows it only once."
+)
+
+
+def parse_expiry(text: str, today: dt.date) -> dt.date | None:
+    """The key's expiry from what Garmin showed: a date (YYYY-MM-DD), a number of days
+    (30, 90, 180, 365) or '1y'. Empty means unknown. Raises ValueError for anything else."""
+    t = (text or "").strip().lower()
+    if not t:
+        return None
+    if t in {"1y", "1 year", "year"}:
+        t = "365"
+    if t.isdigit() and int(t) <= 3660:
+        return today + dt.timedelta(days=int(t))
+    return dt.date.fromisoformat(t)
+
+
+def watchdog_setup(s: Settings, io: IO) -> bool:
+    io.say("  A free outside check tells you when this machine stops answering (power cut, no network,")
+    io.say("  asleep): the one problem Peppermint cannot report itself. At healthchecks.io, add a check")
+    io.say("  with period 30 minutes and grace 1 hour, connect your email or Telegram under Integrations,")
+    io.say("  and copy its ping URL (https://hc-ping.com/...). Any service that takes a GET ping works.")
+    for _ in range(3):
+        url = io.ask("  Ping URL (Enter to skip)", "").strip()
+        if not url:
+            return False
+        if not url.startswith("https://"):
+            io.say("  It must start with https://.")
+            continue
+        if alerts.heartbeat(s, url):
+            s.update_config(watchdog_url=url)
+            io.say("  ✓ the watchdog got a ping. Peppermint pings it after every sync (every 30 min).")
+            return True
+        io.say("  ✗ that URL did not answer. Check it and try again.")
+    return False
+
+
 def set_password(s: Settings, io: IO) -> bool:
     from .auth import hash_password
 
@@ -215,21 +254,21 @@ def run(s: Settings, io: IO | None = None, make_app=None, garmin_transport=None,
         except Exception as e:  # noqa: BLE001
             io.say(f"  The saved key no longer works ({e}). Let's replace it.")
     if not ok:
-        io.say("  In Garmin Connect, create a Personal API Key. Garmin shows its expiry date; note it.")
+        io.say(KEY_HOWTO)
         for _ in range(3):
             key = io.secret("  Paste the key (hidden): ").strip()
             if not key:
                 break
-            exp = io.ask("  The expiry date Garmin shows, YYYY-MM-DD (for a reminder before it stops)", "")
+            exp = io.ask("  Expiry you picked: 30, 90, 180 or 365 days, or the date Garmin shows (YYYY-MM-DD)", "365")
             try:
-                if exp:
-                    dt.date.fromisoformat(exp)
-                save_garmin_key(s, key, exp or None, garmin_transport)
+                when = parse_expiry(exp, app.today())
+                save_garmin_key(s, key, when.isoformat() if when else None, garmin_transport)
                 ok = True
-                io.say("  ✓ Garmin accepts it. Saved in an owner-only file.")
+                io.say("  ✓ Garmin accepts it. Saved in an owner-only file."
+                       + (f" You get reminders before {when}." if when else ""))
                 break
             except ValueError:
-                io.say("  That date is not YYYY-MM-DD. Try again.")
+                io.say("  Type a number of days (like 365) or a date (YYYY-MM-DD). Try again.")
             except GarminPersonalError as e:
                 io.say(f"  ✗ {e}")
             except Exception as e:  # noqa: BLE001
@@ -348,6 +387,12 @@ def run(s: Settings, io: IO | None = None, make_app=None, garmin_transport=None,
         telegram_setup(s, io)
     else:
         io.say("  - skipped. Later: peppermint telegram setup")
+    if remote and not alerts.watchdog_url(s):
+        io.say("")
+        if io.yes("  Also get told when this machine goes offline (free outside check)?", True):
+            watchdog_setup(s, io)
+        else:
+            io.say("  - skipped. Later: peppermint watchdog")
 
     # Doctor
     io.say("\nChecking everything:")

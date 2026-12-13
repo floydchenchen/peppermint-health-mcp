@@ -183,3 +183,84 @@ def test_service_install_refuses_to_take_over_another_folder(fresh, tmp_path):
 def test_clean_path_handles_drag_and_drop():
     assert str(onboard._clean_path("'/a b/c.zip' ")) == "/a b/c.zip"
     assert str(onboard._clean_path("/a\\ b/c.zip")) == "/a b/c.zip"
+
+
+def test_key_expiry_from_days_or_date():
+    today = TODAY
+    assert onboard.parse_expiry("365", today) == today + __import__("datetime").timedelta(days=365)
+    assert onboard.parse_expiry("1y", today) == onboard.parse_expiry("365", today)
+    assert onboard.parse_expiry("2027-06-01", today).isoformat() == "2027-06-01"
+    assert onboard.parse_expiry("", today) is None
+    with pytest.raises(ValueError):
+        onboard.parse_expiry("next year", today)
+
+
+def test_init_takes_expiry_as_days(fresh):
+    api = FakePersonalAPI()
+    io = Scripted(["UTC", KEY, "90", "", False, False, False])
+    onboard.run(fresh, io, make_app=lambda s: App(s, today=lambda: TODAY, garmin_transport=api.transport()),
+                garmin_transport=api.transport(), get=no_net, mac=False)
+    import datetime as dt
+
+    assert fresh.read_config()["garmin_key_expires"] == (TODAY + dt.timedelta(days=90)).isoformat()
+    assert "Personal API Key" in io.text and "only once" in io.text
+
+
+def test_power_checks_explain_what_keeps_the_mac_reachable():
+    by = lambda checks: {c.name: c for c in checks}  # noqa: E731
+    good = by(doctor.power_checks({"sleep": 0, "autorestart": 1, "laptop": False, "filevault": False, "autologin": True}, False))
+    assert good["Sleep"].status == doctor.OK and good["Power cut"].status == doctor.OK
+    sleepy = by(doctor.power_checks({"sleep": 10, "autorestart": 0, "laptop": False}, False))
+    assert sleepy["Sleep"].status == doctor.WARN and "pmset -a sleep 0" in sleepy["Sleep"].fix
+    assert "autorestart 1" in sleepy["Power cut"].fix
+    fv = {"sleep": 0, "autorestart": 1, "laptop": False, "filevault": True, "autologin": False}
+    assert by(doctor.power_checks(fv, False))["Power cut"].status == doctor.WARN
+    assert by(doctor.power_checks(fv, True))["Power cut"].status == doctor.OK  # the watchdog covers it
+    lap = by(doctor.power_checks({"sleep": 0, "laptop": True}, False))
+    assert lap["Sleep"].status == doctor.WARN and "Power cut" not in lap
+
+
+@pytest.fixture
+def pings(monkeypatch):
+    monkeypatch.setenv("PEPPERMINT_ALERTS", "1")
+    monkeypatch.setattr(alerts.sys, "platform", "linux")  # no macOS notifications from tests
+    got = []
+
+    class R:
+        def close(self):
+            pass
+
+    def urlopen(req, timeout=10):
+        got.append(req.full_url)
+        if "dead" in req.full_url:
+            raise OSError("no")
+        return R()
+
+    monkeypatch.setattr(alerts.urllib.request, "urlopen", urlopen)
+    return got
+
+
+def test_every_sync_pings_the_watchdog_even_when_garmin_fails(fresh, pings):
+    fresh.update_config(watchdog_url="https://hc-ping.example/abc")
+    app = App(fresh, today=lambda: TODAY, garmin_transport=FakePersonalAPI().transport())
+    app.runner.run_once()  # no Garmin key: sync fails, but the server is alive
+    assert pings == ["https://hc-ping.example/abc"]
+
+
+def test_init_sets_up_the_watchdog_and_doctor_checks_it(fresh, pings, monkeypatch):
+    monkeypatch.setattr(onboard, "tailscale_name", lambda: None)
+    io = Scripted(["UTC", "", "", True, "long-enough-pw", "long-enough-pw", "https://x.example", False,
+                   True, "http://insecure", "https://hc-ping.example/ok"])
+    checks = onboard.run(fresh, io, make_app=lambda s: App(s, today=lambda: TODAY), get=no_net, mac=False)
+    assert fresh.read_config()["watchdog_url"] == "https://hc-ping.example/ok"
+    assert "must start with https" in io.text
+    assert {c.name: c for c in checks}["Watchdog"].status == doctor.OK
+    fresh.update_config(watchdog_url="https://dead.example/x")
+    by = {c.name: c for c in doctor.run(App(fresh, today=lambda: TODAY), online=True, get=no_net)}
+    assert by["Watchdog"].status == doctor.FAIL
+
+
+def test_doctor_suggests_a_watchdog_for_a_public_server(fresh):
+    fresh.update_config(public_url="https://box.example.ts.net")
+    by = {c.name: c for c in doctor.run(App(fresh, today=lambda: TODAY), online=False, get=no_net)}
+    assert by["Watchdog"].status == doctor.WARN and by["Watchdog"].fix == "peppermint watchdog"

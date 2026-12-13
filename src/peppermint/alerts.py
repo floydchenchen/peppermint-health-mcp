@@ -69,6 +69,27 @@ def notify(settings, title: str, message: str, click: str | None = None, tags: s
     return sent
 
 
+def watchdog_url(settings) -> str | None:
+    return os.environ.get("PEPPERMINT_WATCHDOG_URL") or settings.read_config().get("watchdog_url")
+
+
+def heartbeat(settings, url: str | None = None, timeout: float = 10) -> bool:
+    """Tell an outside watchdog (e.g. a free healthchecks.io check) that this server is alive.
+    Called after every sync run. When the pings stop (the Mac is off, asleep, offline or
+    waiting at the FileVault login screen), the watchdog tells you: the one failure this
+    server cannot report itself. Never raises."""
+    url = url or watchdog_url(settings)
+    if not url or not enabled():
+        return False
+    try:
+        req = urllib.request.Request(url, headers={"User-Agent": "peppermint"})
+        urllib.request.urlopen(req, timeout=timeout).close()
+        return True
+    except Exception as e:  # noqa: BLE001 - a watchdog problem must never break syncing
+        log.warning("watchdog ping failed: %s", type(e).__name__)
+        return False
+
+
 def has_phone_channel(settings) -> bool:
     tok, chat = telegram_config(settings)
     return bool((tok and chat) or os.environ.get("PEPPERMINT_ALERT_URL") or settings.read_config().get("alert_url"))

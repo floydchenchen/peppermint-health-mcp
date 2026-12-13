@@ -65,6 +65,7 @@ class SyncRunner:
                     out["garmin"] = f"error: {e}"
                     self._sync_failed(e)
             self._check_key_expiry()
+            alerts.heartbeat(self.settings)  # "still alive" for an outside watchdog, even if Garmin failed
             return out
         finally:
             self._lock.release()
