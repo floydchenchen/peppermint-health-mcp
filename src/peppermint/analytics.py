@@ -255,11 +255,23 @@ def sport_matches(activity_type: Any, query: str) -> bool:
     return bool(q) and (t == q or t.startswith(q + "_"))
 
 
+def is_very_short(w: dict) -> bool:
+    """Under 2 minutes: a workout started by mistake, not training."""
+    d = num(w.get("duration_s"))
+    return d is not None and d < 120
+
+
+def month_is_partial(month: str, start: str, end: str) -> bool:
+    first = dt.date.fromisoformat(month + "-01")
+    last = (first.replace(day=28) + dt.timedelta(days=4)).replace(day=1) - dt.timedelta(days=1)
+    return start > first.isoformat() or end < last.isoformat()
+
+
 def workout_flags(w: dict) -> list[str]:
     """Sessions that are probably not real training, so counts and load can be read with care."""
     flags = []
     d, hr = num(w.get("duration_s")), num(w.get("avg_hr"))
-    if d is not None and d < 120:
+    if is_very_short(w):
         flags.append("very short (<2 min): probably started by mistake; left out of summary counts")
     if d is not None and d > 3 * 3600 and hr is not None and hr < 110 and not is_distance_sport(w.get("type")):
         flags.append("long with low HR: the watch was probably left running; duration and load are inflated")

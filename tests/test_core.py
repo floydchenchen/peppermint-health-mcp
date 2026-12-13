@@ -218,12 +218,27 @@ def test_list_workouts_sport_match_summary_and_flags(app):
     ])
     r = app.service.workouts("2024-12-13", "2026-12-12", "tennis", limit=2)  # ~2 years in one call
     s = r["summary"]
-    assert s["count"] == 3 and s["left_out_very_short"] == 1 and s["flagged"] == 2
-    assert s["sports_in_range"]["table_tennis"] == 1 and s["by_month"]["2026-06"]["count"] == 1
-    assert [w["type"] for w in r["workouts"]] == ["tennis", "tennis"] and "Showing the most recent 2 of 4" in r["workouts_note"]
-    assert "left running" in r["workouts"][-1]["flags"][0]
+    assert s["count"] == 3 and s["left_out_very_short"] == 1  # the misclick is out of every count
+    assert s["sports_in_range"]["tennis"] == 3 and s["sports_in_range"]["table_tennis"] == 1
+    assert [f["id"] for f in s["flagged"]] == ["garmin:left"] and s["without_flagged"]["count"] == 2
+    assert s["by_month"]["2026-06"]["count"] == 1 and "partial_month" not in s["by_month"]["2026-06"]
+    assert s["by_month"]["2026-07"]["count"] == 1
+    assert [w["id"] for w in r["workouts"]] == ["garmin:left", "garmin:t2"]  # newest first
+    assert "most recent 2 of 3" in r["workouts_note"] and "left running" in r["workouts"][0]["flags"][0]
     assert app.service.workouts("2024-12-13", "2026-12-12", "strength")["summary"]["count"] == 1
     assert app.service.workouts("2024-12-13", "2026-12-12", "tennis", limit=0)["workouts"] == []
+    assert app.service.workouts("2025-01-05", "2025-01-31", "tennis")["summary"]["by_month"]["2025-01"]["partial_month"]
+
+
+def test_training_load_weeks_show_gaps_and_partial_weeks(app):
+    app.store.upsert("workout", [_w("a", "tennis_v2", "2026-11-03", 60), _w("b", "tennis_v2", "2026-11-25", 60)])
+    t = app.service.training_load("2026-11-04", "2026-11-30")
+    weeks = {w["week_of"]: w for w in t["weekly_volume"]}
+    assert list(weeks) == ["2026-11-02", "2026-11-09", "2026-11-16", "2026-11-23", "2026-11-30"]
+    assert weeks["2026-11-09"]["total_load"] == 0 and weeks["2026-11-02"]["partial_week"] == "5 of 7 days in range"
+    assert "partial_week" not in weeks["2026-11-23"] and "undercounts strength" in t["load_method"]["about"]
+    long = app.service.training_load("2026-06-01", "2026-11-30")
+    assert "daily" not in long and len(long["weekly_form"]) <= 27 and long["form_note"]
 
 
 def test_readiness_notes_training_already_done_today(app):

@@ -258,34 +258,44 @@ class HealthService:
     def workouts(self, start=None, end=None, workout_type=None, source=None, limit: int = 30) -> dict:
         s, e = self.span(start, end, default_days=14, max_days=WORKOUT_RANGE_DAYS)
         ws = self.with_loads(self.store.workouts(s, e, source))
+        short = [w for w in ws if A.is_very_short(w)]
+        ws = [w for w in ws if not A.is_very_short(w)]  # misclicks: out of every count and list
         all_sports: dict[str, int] = {}
         for w in ws:
-            all_sports[A.sport(w.get("type")) or "other"] = all_sports.get(A.sport(w.get("type")) or "other", 0) + 1
+            k = A.sport(w.get("type")) or "other"
+            all_sports[k] = all_sports.get(k, 0) + 1
         if workout_type:
             ws = [w for w in ws if A.sport_matches(w.get("type"), workout_type)]
-        real = [w for w in ws if not any("very short" in f for f in A.workout_flags(w))]
+            short = [w for w in short if A.sport_matches(w.get("type"), workout_type)]
+        flagged = [w for w in ws if A.workout_flags(w)]
         by_month: dict[str, dict] = {}
-        for w in real:
+        for w in ws:
             m = by_month.setdefault(str(w["date"])[:7], {"count": 0, "hours": 0.0, "load": 0.0})
             m["count"] += 1
             m["hours"] += (w.get("duration_s") or 0) / 3600
             m["load"] += w.get("load") or 0
+        hours = lambda xs: round(sum((w.get("duration_s") or 0) for w in xs) / 3600, 1)
+        load = lambda xs: round(sum(w.get("load") or 0 for w in xs))
         summary = {
-            "count": len(real),
-            "total_hours": round(sum((w.get("duration_s") or 0) for w in real) / 3600, 1),
-            "total_load": round(sum(w.get("load") or 0 for w in real)),
-            "left_out_very_short": len(ws) - len(real),
-            "flagged": sum(bool(A.workout_flags(w)) for w in ws),
-            "by_month": {k: {"count": v["count"], "hours": round(v["hours"], 1), "load": round(v["load"])}
+            "count": len(ws), "total_hours": hours(ws), "total_load": load(ws),
+            "by_month": {k: {"count": v["count"], "hours": round(v["hours"], 1), "load": round(v["load"]),
+                             **({"partial_month": True} if A.month_is_partial(k, s, e) else {})}
                          for k, v in sorted(by_month.items())},
         }
+        if flagged:
+            summary["flagged"] = [{"id": f"{w['source']}:{w['source_id']}", "date": w["date"],
+                                   "flag": A.workout_flags(w)[0]} for w in flagged[:10]]
+            ok = [w for w in ws if not A.workout_flags(w)]
+            summary["without_flagged"] = {"count": len(ok), "total_hours": hours(ok), "total_load": load(ok)}
+        if short:
+            summary["left_out_very_short"] = len(short)
         if workout_type:
             summary["sports_in_range"] = all_sports  # so a near miss (e.g. table_tennis) is visible
-        shown = ws[-limit:] if limit else []
+        shown = list(reversed(ws[-limit:])) if limit else []
         out = {"start": s, "end": e, "summary": summary, "workouts": [self.workout_view(w) for w in shown]}
         if len(shown) < len(ws):
-            out["workouts_note"] = (f"Showing the most recent {len(shown)} of {len(ws)}. The summary covers all of "
-                                    f"them; narrow start/end or raise limit to list others.")
+            out["workouts_note"] = (f"Showing the most recent {len(shown)} of {len(ws)}, newest first. The summary "
+                                    f"covers all of them; narrow start/end or raise limit to list others.")
         return out
 
     def workout(self, workout_id: str) -> dict:
@@ -307,35 +317,49 @@ class HealthService:
         series = self.pmc(s, e)
         basis = self.load_basis()
         ws = self.with_loads(self.store.workouts(s, e), basis)
+        ws = [w for w in ws if not A.is_very_short(w)]
         weeks: dict[str, dict[str, dict]] = {}
+        d0 = dt.date.fromisoformat(s)
+        wk = d0 - dt.timedelta(days=d0.weekday())
+        while wk <= dt.date.fromisoformat(e):  # every week, so a week off shows as 0
+            weeks[wk.isoformat()] = {}
+            wk += dt.timedelta(days=7)
         missing = 0
         for w in ws:
             d = dt.date.fromisoformat(w["date"])
-            wk = (d - dt.timedelta(days=d.weekday())).isoformat()
-            b = weeks.setdefault(wk, {}).setdefault(A.sport(w.get("type")) or "other", {"count": 0, "hours": 0.0, "km": 0.0, "load": 0.0})
+            key = (d - dt.timedelta(days=d.weekday())).isoformat()
+            b = weeks[key].setdefault(A.sport(w.get("type")) or "other", {"count": 0, "hours": 0.0, "km": 0.0, "load": 0.0})
             b["count"] += 1
             b["hours"] += (w.get("duration_s") or 0) / 3600
             b["km"] += (w.get("distance_m") or 0) / 1000 if A.is_distance_sport(w.get("type")) else 0
             b["load"] += w.get("load") or 0
             missing += w.get("load") is None
-        weekly = [
-            {"week_of": wk, "total_hours": round(sum(v["hours"] for v in by.values()), 1),
-             "total_load": round(sum(v["load"] for v in by.values())),
-             "by_sport": {sp: {k: round(x, 1) if isinstance(x, float) else x for k, x in v.items() if x} for sp, v in by.items()}}
-            for wk, by in sorted(weeks.items())
-        ]
-        return {"today": series[-1] if series else None, "daily": series, "weekly_volume": weekly,
-                "workouts_without_load": missing,
-                "load_method": {
-                    "garmin": sum(w.get("load_source") == "garmin" for w in ws),
-                    "hr_trimp": sum(w.get("load_source") == "hr_trimp" for w in ws),
-                    "max_hr_used": basis["max_hr"], "max_hr_from": basis["max_hr_from"],
-                    "about": "Garmin's own training load is not available through the Personal API or the data "
-                             "export, so load is Banister TRIMP from each workout's average HR and duration. "
-                             "It is on a similar scale to Garmin's load, but not the same number. "
-                             "If max_hr_used looks wrong, set PEPPERMINT_MAX_HR.",
-                },
-                "how_to_read": "fitness=CTL (42-day avg load), fatigue=ATL (7-day), form=TSB=fitness-fatigue; ACWR 0.8-1.3 is the usual sweet spot."}
+        weekly = []
+        for key, by in sorted(weeks.items()):
+            days_in = [x for x in self.dates(key, self.shift(key, 6)) if s <= x <= e]
+            row = {"week_of": key, "total_hours": round(sum(v["hours"] for v in by.values()), 1),
+                   "total_load": round(sum(v["load"] for v in by.values())),
+                   "by_sport": {sp: {k: round(x, 1) if isinstance(x, float) else x for k, x in v.items() if x}
+                                for sp, v in by.items()}}
+            if len(days_in) < 7:
+                row["partial_week"] = f"{len(days_in)} of 7 days in range"
+            weekly.append(row)
+        long_range = len(series) > 42
+        out = {"today": series[-1] if series else None,
+               "daily" if not long_range else "weekly_form": series if not long_range else
+               [p for p in series if dt.date.fromisoformat(p["date"]).weekday() == 6 or p["date"] == e],
+               "weekly_volume": weekly, "workouts_without_load": missing,
+               "load_method": {
+                   "garmin": sum(w.get("load_source") == "garmin" for w in ws),
+                   "hr_trimp": sum(w.get("load_source") == "hr_trimp" for w in ws),
+                   "max_hr_used": basis["max_hr"], "max_hr_from": basis["max_hr_from"],
+                   "about": A.LOAD_NOTE + " If max_hr_used looks wrong, set PEPPERMINT_MAX_HR.",
+               },
+               "how_to_read": "fitness=CTL (42-day avg load), fatigue=ATL (7-day), form=TSB=fitness-fatigue; "
+                              "ACWR 0.8-1.3 is the usual sweet spot."}
+        if long_range:
+            out["form_note"] = "Range over 42 days: fitness/fatigue/form shown once a week (Sundays and the last day)."
+        return out
 
     def body(self, start=None, end=None) -> dict:
         s, e = self.span(start, end, default_days=90)
