@@ -92,7 +92,8 @@ def register_tools(server: Any, svc: HealthService, runner: SyncRunner) -> None:
     @tool(title="Training load & form")
     async def get_training_load(start: StartArg = None, end: EndArg = None) -> dict:
         """Fitness (CTL), fatigue (ATL), form (TSB) and ACWR from each workout's training load,
-        plus weekly hours/load by sport. Defaults to the last 28 days."""
+        plus weekly hours/load by sport. Defaults to the last 28 days. Load is Garmin's when
+        available, else estimated (Banister TRIMP from avg HR); see load_method in the result."""
         return svc.training_load(start, end)
 
     @tool(title="Body composition")

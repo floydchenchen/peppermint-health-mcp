@@ -44,7 +44,7 @@ class App:
         self.settings = settings
         self.today = today or make_today(settings.timezone)
         self.store = Store(settings.db_path, settings.source_priority)
-        self.service = HealthService(self.store, self.today, settings.timezone)
+        self.service = HealthService(self.store, self.today, settings.timezone, max_hr=settings.max_hr)
         self.runner = SyncRunner(settings, self.store, self.today, transport=garmin_transport)
 
 

@@ -42,6 +42,7 @@ class Settings:
     garmin_is_cn: bool = False
     allowed_redirect_prefixes: list[str] = field(default_factory=lambda: list(DEFAULT_REDIRECT_PREFIXES))
     source_priority: list[str] = field(default_factory=lambda: ["garmin", "apple_health"])
+    max_hr: float | None = None  # for training load; None = estimate from workouts
 
     @property
     def db_path(self) -> Path:
@@ -76,6 +77,7 @@ class Settings:
             timezone=env("PEPPERMINT_TIMEZONE", cfg.get("timezone")),
             public_url=env("PEPPERMINT_PUBLIC_URL", cfg.get("public_url")),
             sync_interval_min=int(env("PEPPERMINT_SYNC_MINUTES", cfg.get("sync_interval_min", 30))),
+            max_hr=float(m) if (m := env("PEPPERMINT_MAX_HR", cfg.get("max_hr"))) else None,
             garmin_is_cn=_truthy(env("GARMIN_IS_CN", cfg.get("garmin_is_cn", False))),
             allowed_redirect_prefixes=(
                 [p.strip() for p in redirects.split(",") if p.strip()]

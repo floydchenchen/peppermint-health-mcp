@@ -11,6 +11,7 @@ from . import analytics as A
 from .store import Store
 
 MAX_RANGE_DAYS = 400
+PMC_WARMUP_DAYS = 365  # CTL (42-day EWMA) needs ~1 year to forget its zero start
 
 TREND_METRICS: dict[str, tuple[str, str]] = {
     "resting_hr": ("sleep", "resting_hr"),
@@ -30,9 +31,11 @@ TREND_METRICS: dict[str, tuple[str, str]] = {
 
 
 class HealthService:
-    def __init__(self, store: Store, today: Callable[[], dt.date] = dt.date.today, tz: str | None = None):
+    def __init__(self, store: Store, today: Callable[[], dt.date] = dt.date.today, tz: str | None = None,
+                 max_hr: float | None = None):
         self.store = store
         self.today = today
+        self.max_hr_setting = max_hr
         if tz:
             from zoneinfo import ZoneInfo
 
@@ -103,7 +106,9 @@ class HealthService:
             "distance_km": A.rnd((w.get("distance_m") or 0) / 1000, 2) if w.get("distance_m") else None,
             "avg_pace_min_km": A.pace_min_per_km(w.get("avg_speed_mps")) if w.get("distance_m") else None,
             "avg_hr": A.rnd(w.get("avg_hr"), 0), "max_hr": A.rnd(w.get("max_hr"), 0),
-            "calories": A.rnd(w.get("calories"), 0), "training_load": A.rnd(w.get("training_load"), 0),
+            "calories": A.rnd(w.get("calories"), 0),
+            "training_load": A.rnd(w.get("load", w.get("training_load")), 0),
+            "training_load_source": w.get("load_source"),
             "aerobic_te": A.rnd(w.get("aerobic_te")), "anaerobic_te": A.rnd(w.get("anaerobic_te")),
             "elevation_gain_m": A.rnd(w.get("elevation_gain_m"), 0),
             "hr_zone_min": [A.secs_to_min(z) or 0 for z in w["hr_zones_s"]] if isinstance(w.get("hr_zones_s"), list) else None,
@@ -132,15 +137,43 @@ class HealthService:
         rows = self.store.merged_by_date("daily", start, end, source)
         return [self.daily_view(rows.get(d), d) for d in self.dates(start, end)]
 
+    def load_basis(self) -> dict:
+        """The max HR and resting-HR fallback that estimated loads are computed with."""
+        if self.max_hr_setting:
+            mx, how = float(self.max_hr_setting), "set by you (PEPPERMINT_MAX_HR or config max_hr)"
+        else:
+            vals = [r["max_hr"] for r in self.store._rows("SELECT max_hr FROM workout WHERE max_hr IS NOT NULL")]
+            mx, how = A.estimate_max_hr(vals), f"estimated: 98th percentile of max HR over {len(vals)} workouts"
+        rests = [r["resting_hr"] for r in self.store._rows("SELECT resting_hr FROM daily WHERE resting_hr IS NOT NULL")]
+        return {"max_hr": mx, "max_hr_from": how,
+                "resting_hr_fallback": statistics.median(rests) if rests else None}
+
+    def with_loads(self, ws: list[dict], basis: dict | None = None) -> list[dict]:
+        """Set w['load'] / w['load_source'] on each workout: Garmin's training load when the
+        source gave one, else Banister TRIMP from avg HR, duration and that day's resting HR."""
+        if not ws:
+            return ws
+        basis = basis or self.load_basis()
+        dates = [w["date"] for w in ws if w.get("date")]
+        rest = self.store.merged_by_date("daily", min(dates), max(dates)) if dates else {}
+        for w in ws:
+            if w.get("training_load") is not None:
+                w["load"], w["load_source"] = float(w["training_load"]), "garmin"
+                continue
+            r = (rest.get(w.get("date")) or {}).get("resting_hr") or basis["resting_hr_fallback"]
+            t = A.banister_trimp(w.get("duration_s"), w.get("avg_hr"), r, basis["max_hr"])
+            w["load"], w["load_source"] = (round(t, 1), "hr_trimp") if t is not None else (None, None)
+        return ws
+
     def daily_loads(self, start: str, end: str) -> dict[str, float]:
         loads: dict[str, float] = {}
-        for w in self.store.workouts(start, end):
-            if w.get("training_load") is not None:
-                loads[w["date"]] = loads.get(w["date"], 0.0) + float(w["training_load"])
+        for w in self.with_loads(self.store.workouts(start, end)):
+            if w.get("load") is not None:
+                loads[w["date"]] = loads.get(w["date"], 0.0) + w["load"]
         return loads
 
     def pmc(self, start: str, end: str) -> list[dict]:
-        warm = self.shift(start, -84)
+        warm = self.shift(start, -PMC_WARMUP_DAYS)  # long enough that results do not depend on the range asked
         series = A.pmc(self.daily_loads(warm, end), warm, end)
         return [p for p in series if p["date"] >= start]
 
@@ -153,7 +186,7 @@ class HealthService:
             "last_night_sleep": self.sleep_nights(d, d)[0],
             "hrv": self.hrv(d, d)["nights"][0],
             "training_form": self.pmc(d, d)[-1],
-            "workouts": [self.workout_view(w) for w in self.store.workouts(d, d)],
+            "workouts": [self.workout_view(w) for w in self.with_loads(self.store.workouts(d, d))],
         }
 
     def readiness(self, date: str | None = None) -> dict:
@@ -211,7 +244,7 @@ class HealthService:
 
     def workouts(self, start=None, end=None, workout_type=None, source=None) -> dict:
         s, e = self.span(start, end, default_days=14)
-        rows = [self.workout_view(w) for w in self.store.workouts(s, e, source)]
+        rows = [self.workout_view(w) for w in self.with_loads(self.store.workouts(s, e, source))]
         if workout_type:
             rows = [r for r in rows if workout_type.lower() in str(r.get("type", "")).lower()]
         return {"count": len(rows), "workouts": rows}
@@ -225,7 +258,7 @@ class HealthService:
         for k in ("hr_zones_s", "extra"):
             if isinstance(w.get(k), str):
                 w[k] = _j.loads(w[k])
-        out = {"summary": self.workout_view(w)}
+        out = {"summary": self.workout_view(self.with_loads([w])[0])}
         if w.get("extra"):
             out["more"] = w["extra"]
         return out
@@ -233,7 +266,8 @@ class HealthService:
     def training_load(self, start=None, end=None) -> dict:
         s, e = self.span(start, end, default_days=28, max_days=366)
         series = self.pmc(s, e)
-        ws = self.store.workouts(s, e)
+        basis = self.load_basis()
+        ws = self.with_loads(self.store.workouts(s, e), basis)
         weeks: dict[str, dict[str, dict]] = {}
         missing = 0
         for w in ws:
@@ -243,8 +277,8 @@ class HealthService:
             b["count"] += 1
             b["hours"] += (w.get("duration_s") or 0) / 3600
             b["km"] += (w.get("distance_m") or 0) / 1000
-            b["load"] += w.get("training_load") or 0
-            missing += w.get("training_load") is None
+            b["load"] += w.get("load") or 0
+            missing += w.get("load") is None
         weekly = [
             {"week_of": wk, "total_hours": round(sum(v["hours"] for v in by.values()), 1),
              "total_load": round(sum(v["load"] for v in by.values())),
@@ -253,6 +287,15 @@ class HealthService:
         ]
         return {"today": series[-1] if series else None, "daily": series, "weekly_volume": weekly,
                 "workouts_without_load": missing,
+                "load_method": {
+                    "garmin": sum(w.get("load_source") == "garmin" for w in ws),
+                    "hr_trimp": sum(w.get("load_source") == "hr_trimp" for w in ws),
+                    "max_hr_used": basis["max_hr"], "max_hr_from": basis["max_hr_from"],
+                    "about": "Garmin's own training load is not available through the Personal API or the data "
+                             "export, so load is Banister TRIMP from each workout's average HR and duration. "
+                             "It is on a similar scale to Garmin's load, but not the same number. "
+                             "If max_hr_used looks wrong, set PEPPERMINT_MAX_HR.",
+                },
                 "how_to_read": "fitness=CTL (42-day avg load), fatigue=ATL (7-day), form=TSB=fitness-fatigue; ACWR 0.8-1.3 is the usual sweet spot."}
 
     def body(self, start=None, end=None) -> dict:

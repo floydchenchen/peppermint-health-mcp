@@ -295,6 +295,30 @@ def summarize_stream(details: dict | None, metrics: list[str] | None, points: in
 
 
 # ---------------------------------------------------------------- training load
+TRIMP_K = 1.92  # Banister's weighting (1.67 is the usual value for women)
+
+
+def banister_trimp(duration_s: Any, avg_hr: Any, rest_hr: Any, max_hr: Any, k: float = TRIMP_K) -> float | None:
+    """Banister TRIMP: minutes x HRR x 0.64 x e^(k x HRR), HRR = (avg - rest) / (max - rest).
+    Needs only avg HR and duration, so it works for every workout with HR (Garmin's own
+    training load is not available through the Personal API or the data export).
+    On a similar scale to Garmin's load: 90 min at 60% HRR is about 110."""
+    d, a, r, m = num(duration_s), num(avg_hr), num(rest_hr), num(max_hr)
+    if None in (d, a, r, m) or d <= 0 or m <= r:
+        return None
+    hrr = min(1.0, max(0.0, (a - r) / (m - r)))
+    return d / 60 * hrr * 0.64 * math.exp(k * hrr)
+
+
+def estimate_max_hr(max_hrs: Iterable[Any]) -> float | None:
+    """Max HR from workout peaks: the 98th percentile, so a few sensor spikes don't set it.
+    The age-based value a watch starts with is often far too low for trained people."""
+    v = sorted((n for n in (num(x) for x in max_hrs) if n is not None and 120 <= n <= 230), reverse=True)
+    if not v:
+        return None
+    return v[min(len(v) - 1, int(len(v) * 0.02))]
+
+
 def daily_loads(activities: list[dict]) -> tuple[dict[str, float], int]:
     loads: dict[str, float] = {}
     missing = 0

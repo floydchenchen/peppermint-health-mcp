@@ -34,13 +34,15 @@ For local-only use with Claude Desktop or Claude Code, run `peppermint serve`. I
 
 1. **One process.** MCP, API and background sync all run in a single process. There is no Redis, Celery or Postgres.
 2. **One data directory** (`PEPPERMINT_HOME`, default `~/.peppermint`). To move hosts, copy that folder.
-3. **Configuration through environment variables**, for example `PEPPERMINT_PUBLIC_URL`, `PEPPERMINT_TIMEZONE`, `PEPPERMINT_SYNC_MINUTES` and `PORT`.
+3. **Configuration through environment variables**, for example `PEPPERMINT_PUBLIC_URL`, `PEPPERMINT_TIMEZONE`, `PEPPERMINT_SYNC_MINUTES`, `PEPPERMINT_MAX_HR` and `PORT`.
 4. **No HTTPS in the app.** The server speaks plain HTTP on localhost. TLS comes from whatever sits in front: Tailscale Funnel, Cloudflare Tunnel, Caddy or a platform proxy.
 5. **Sync can be triggered from outside.** `POST /internal/sync` with the token from `peppermint sync-token` runs a sync, so hosts that put idle apps to sleep can use an external cron.
 
 ## Data model
 
 There are five tables: `daily`, `sleep` (keyed by wake date), `hrv`, `workout` and `body`. A `sample` table holds intraday series, and a `raw` table keeps every response exactly as Garmin returned it.
+
+**Training load.** Garmin's own training load and training-effect numbers are not available through the Personal API or the data export. So Peppermint computes load as Banister TRIMP from each workout's average HR, duration and that day's resting HR. The scale is similar to Garmin's: about 110 for 90 minutes at 60% of heart-rate reserve. Fitness (CTL), fatigue (ATL) and form (TSB) are computed from this load. Max HR is estimated as the 98th percentile of your workout peaks. The age-based value a watch starts with is often too low. If the estimate is wrong, set `PEPPERMINT_MAX_HR`.
 
 Every row is tagged with its `source`. When sources are merged, each field comes from the highest-priority source that has a value (`PEPPERMINT_SOURCE_PRIORITY`, default `garmin,apple_health`). If two sources record the same workout (start times within 5 minutes and durations within 10%), it is shown once.
 
