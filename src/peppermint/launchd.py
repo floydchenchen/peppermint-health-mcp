@@ -85,6 +85,15 @@ def install(s: Settings, port: int, public_url: str | None) -> str:
             f"Logs: {s.home / 'logs' / 'server.log'}\nCheck with: peppermint service status")
 
 
+def restart_if_installed() -> str | None:
+    """Restart the running service so it picks up a new password or config."""
+    if sys.platform != "darwin" or not plist_path().exists():
+        return None
+    r = _launchctl("kickstart", "-k", f"{_domain()}/{LABEL}")
+    return "Restarted the running service." if r.returncode == 0 else \
+        f"Could not restart the service ({r.stderr.strip()}); run: peppermint service install"
+
+
 def uninstall() -> str:
     _launchctl("bootout", f"{_domain()}/{LABEL}")
     p = plist_path()

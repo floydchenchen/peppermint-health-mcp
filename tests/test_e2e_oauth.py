@@ -180,3 +180,33 @@ def test_internal_sync_needs_token(server):
     assert httpx.post(f"{base}/internal/sync", headers={"Authorization": "Bearer nope"}).status_code == 401
     r = httpx.post(f"{base}/internal/sync", headers={"Authorization": "Bearer s3cret-sync-token"}, timeout=30)
     assert r.status_code == 200 and "garmin" in r.json()
+
+
+def test_revoke_all_from_another_process_reaches_the_running_server(tmp_path):
+    """`peppermint revoke-all` runs in its own process while the server keeps state in memory.
+    The server must stop honouring the tokens at once, and must not write them back later."""
+    import asyncio
+    import json as _json
+
+    from mcp.shared.auth import OAuthClientInformationFull
+
+    from peppermint.auth import OwnerOAuthProvider, hash_password
+
+    state = tmp_path / "oauth_state.json"
+    mk = lambda: OwnerOAuthProvider(state, "https://x.example", "https://x.example/mcp", hash_password("correct horse 1"),
+                                    ["https://claude.ai/"])
+    server = mk()
+    info = OAuthClientInformationFull(client_id="c1", redirect_uris=["https://claude.ai/api/mcp/auth_callback"],
+                                      token_endpoint_auth_method="none")
+    asyncio.run(server.register_client(info))
+    with server._lock:
+        tok = server._issue("c1", ["health.read"])
+    assert asyncio.run(server.load_access_token(tok.access_token)) is not None
+
+    assert mk().revoke_all() == 2  # the CLI's own provider instance
+    assert asyncio.run(server.load_access_token(tok.access_token)) is None
+    client = asyncio.run(server.get_client("c1"))
+    assert asyncio.run(server.load_refresh_token(client, tok.refresh_token)) is None
+    asyncio.run(server.register_client(info.model_copy(update={"client_id": "c2"})))  # server saves again
+    saved = _json.loads(state.read_text())
+    assert saved["access"] == {} and saved["refresh"] == {} and set(saved["clients"]) == {"c1", "c2"}

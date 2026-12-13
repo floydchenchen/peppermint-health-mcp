@@ -46,6 +46,11 @@ def cmd_set_password(a, s: Settings):
         sys.exit("Passwords don't match.")
     s.update_secrets(password_hash=hash_password(pw))
     print(f"Saved (hashed) in {s.secrets_file}")
+    from .launchd import restart_if_installed
+
+    msg = restart_if_installed()  # the server reads the password at start
+    if msg:
+        print(msg)
 
 
 def cmd_garmin_set_key(a, s: Settings):

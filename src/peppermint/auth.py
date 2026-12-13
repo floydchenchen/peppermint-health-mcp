@@ -83,17 +83,36 @@ class OwnerOAuthProvider:
         self._codes: dict[str, AuthorizationCode] = {}
         self._pending: dict[str, dict[str, Any]] = {}
         self._fails: list[float] = []
-        st = read_json(state_path)
-        self._clients: dict[str, dict] = st.get("clients", {})
-        self._access: dict[str, dict] = st.get("access", {})
-        self._refresh: dict[str, dict] = st.get("refresh", {})
+        self._mtime: int | None = None
+        self._load()
         self._prune()
 
     # -------- persistence
+    def _file_mtime(self) -> int | None:
+        try:
+            return self.state_path.stat().st_mtime_ns
+        except OSError:
+            return None
+
+    def _load(self) -> None:
+        st = read_json(self.state_path)
+        self._clients: dict[str, dict] = st.get("clients", {})
+        self._access: dict[str, dict] = st.get("access", {})
+        self._refresh: dict[str, dict] = st.get("refresh", {})
+        self._mtime = self._file_mtime()
+
+    def _reload_if_changed(self) -> None:
+        """Pick up changes another process made, e.g. `peppermint revoke-all` while the server
+        runs. Without this the server kept honouring revoked tokens and wrote them back on its
+        next save. Call with self._lock held."""
+        if self._file_mtime() != self._mtime:
+            self._load()
+
     def _save(self) -> None:
         write_json_private(
             self.state_path, {"clients": self._clients, "access": self._access, "refresh": self._refresh}
         )
+        self._mtime = self._file_mtime()
 
     def _prune(self) -> None:
         now = time.time()
@@ -107,7 +126,9 @@ class OwnerOAuthProvider:
 
     # -------- clients (dynamic registration)
     async def get_client(self, client_id: str) -> OAuthClientInformationFull | None:
-        c = self._clients.get(client_id)
+        with self._lock:
+            self._reload_if_changed()
+            c = self._clients.get(client_id)
         return OAuthClientInformationFull.model_validate(c["info"]) if c else None
 
     async def register_client(self, client_info: OAuthClientInformationFull) -> None:
@@ -118,6 +139,7 @@ class OwnerOAuthProvider:
                     error_description=f"redirect_uri {uri} is not allowed by this server",
                 )
         with self._lock:
+            self._reload_if_changed()
             if len(self._clients) >= MAX_CLIENTS:  # drop the oldest client that holds no live tokens
                 live = {v["client_id"] for v in [*self._access.values(), *self._refresh.values()]}
                 for cid in sorted(self._clients, key=lambda c: self._clients[c]["created"]):
@@ -201,6 +223,7 @@ class OwnerOAuthProvider:
         return c
 
     def _issue(self, client_id: str, scopes: list[str]) -> OAuthToken:
+        self._reload_if_changed()  # caller holds the lock; don't overwrite another process's change
         access, refresh = secrets.token_urlsafe(32), secrets.token_urlsafe(32)
         now = time.time()
         self._access[_h(access)] = {"client_id": client_id, "scopes": scopes, "expires_at": int(now + ACCESS_TTL)}
@@ -218,7 +241,9 @@ class OwnerOAuthProvider:
             return self._issue(client.client_id, authorization_code.scopes)
 
     async def load_refresh_token(self, client: OAuthClientInformationFull, refresh_token: str):
-        r = self._refresh.get(_h(refresh_token))
+        with self._lock:
+            self._reload_if_changed()
+            r = self._refresh.get(_h(refresh_token))
         if not r or r["client_id"] != client.client_id or r["expires_at"] < time.time():
             return None
         return RefreshToken(
@@ -232,12 +257,15 @@ class OwnerOAuthProvider:
 
     async def exchange_refresh_token(self, client, refresh_token: RefreshToken, scopes: list[str]) -> OAuthToken:
         with self._lock:
+            self._reload_if_changed()
             if self._refresh.pop(_h(refresh_token.token), None) is None:  # rotate: old one dies
                 raise TokenError(error="invalid_grant", error_description="refresh token already used")
             return self._issue(client.client_id, scopes or refresh_token.scopes)
 
     async def load_access_token(self, token: str) -> AccessToken | None:
-        a = self._access.get(_h(token))
+        with self._lock:
+            self._reload_if_changed()
+            a = self._access.get(_h(token))
         if not a or a["expires_at"] < time.time():
             return None
         return AccessToken(
@@ -251,12 +279,14 @@ class OwnerOAuthProvider:
 
     async def revoke_token(self, token) -> None:
         with self._lock:
+            self._reload_if_changed()
             self._access.pop(_h(token.token), None)
             self._refresh.pop(_h(token.token), None)
             self._save()
 
     def revoke_all(self) -> int:
         with self._lock:
+            self._reload_if_changed()
             n = len(self._access) + len(self._refresh)
             self._access.clear()
             self._refresh.clear()
