@@ -73,7 +73,7 @@ def mac_power() -> dict:
     }
 
 
-def power_checks(p: dict, watchdog: bool) -> list[Check]:
+def power_checks(p: dict, watchdog: bool, brief_on: bool = False) -> list[Check]:
     out = []
     if p.get("laptop"):
         out.append(Check("Sleep", WARN, "this is a laptop: closing the lid puts it to sleep, and then Claude, sync "
@@ -92,8 +92,11 @@ def power_checks(p: dict, watchdog: bool) -> list[Check]:
         detail = "turns itself back on, then FileVault waits for your login, so Peppermint is down until you log in"
         if watchdog:
             out.append(Check("Power cut", OK, detail + "; the watchdog tells you"))
+        elif brief_on:
+            out.append(Check("Power cut", OK, detail + "; a missing morning brief is your sign"))
         else:
-            out.append(Check("Power cut", WARN, detail + ", and nothing tells you", "peppermint watchdog"))
+            out.append(Check("Power cut", WARN, detail + ", and nothing tells you",
+                             "peppermint telegram setup (a missing morning brief then tells you)"))
     elif p.get("autorestart") == 1:
         out.append(Check("Power cut", OK, "turns itself back on and logs in, then the service starts"))
     return out
@@ -193,9 +196,10 @@ def run(app, online: bool = True, port: int = 8765, get=http_get, power=None) ->
                 add("Service", FAIL, f"installed but not answering on port {port}",
                     f"see {s.home / 'logs' / 'server.log'}, then: peppermint service install")
         if home is not None:  # only matters for a machine that is meant to stay on
-            from . import alerts
+            from . import alerts, brief
 
-            checks.extend(power_checks(mac_power() if power is None else power, bool(alerts.watchdog_url(s))))
+            checks.extend(power_checks(mac_power() if power is None else power, bool(alerts.watchdog_url(s)),
+                                       brief.enabled(s) and alerts.has_phone_channel(s)))
 
     url = (cfg.get("public_url") or s.public_url or "").rstrip("/")
     if not url:
@@ -232,7 +236,7 @@ def run(app, online: bool = True, port: int = 8765, get=http_get, power=None) ->
         add("Phone", WARN, "no phone channel: no morning brief, and broken syncs only show on this Mac",
             "peppermint telegram setup")
 
-    # 8. Watchdog: the one failure the server cannot report is its own death.
+    # 8. Watchdog (optional, shown only when set): the server cannot report its own death.
     w = alerts.watchdog_url(s)
     if w:
         if online and alerts.enabled():
@@ -242,8 +246,6 @@ def run(app, online: bool = True, port: int = 8765, get=http_get, power=None) ->
                 add("Watchdog", FAIL, "the ping URL does not answer", "peppermint watchdog")
         else:
             add("Watchdog", SKIP, "set (not tested offline)")
-    elif url:
-        add("Watchdog", WARN, "none: if this machine goes down (power, network), nothing tells you", "peppermint watchdog")
     return checks
 
 

@@ -87,10 +87,10 @@ def parse_expiry(text: str, today: dt.date) -> dt.date | None:
 
 
 def watchdog_setup(s: Settings, io: IO) -> bool:
-    io.say("  A free outside check tells you when this machine stops answering (power cut, no network,")
-    io.say("  asleep): the one problem Peppermint cannot report itself. At healthchecks.io, add a check")
-    io.say("  with period 30 minutes and grace 1 hour, connect your email or Telegram under Integrations,")
-    io.say("  and copy its ping URL (https://hc-ping.com/...). Any service that takes a GET ping works.")
+    io.say("  Optional. A missing morning brief already tells you, within a day, that this machine is down.")
+    io.say("  For a faster alert, use a free outside check: at healthchecks.io, add a check, set its period")
+    io.say("  to 30 minutes, check that it notifies your email or Telegram, and copy its ping URL.")
+    io.say("  Any service that takes a GET ping works.")
     for _ in range(3):
         url = io.ask("  Ping URL (Enter to skip)", "").strip()
         if not url:
@@ -387,12 +387,6 @@ def run(s: Settings, io: IO | None = None, make_app=None, garmin_transport=None,
         telegram_setup(s, io)
     else:
         io.say("  - skipped. Later: peppermint telegram setup")
-    if remote and not alerts.watchdog_url(s):
-        io.say("")
-        if io.yes("  Also get told when this machine goes offline (free outside check)?", True):
-            watchdog_setup(s, io)
-        else:
-            io.say("  - skipped. Later: peppermint watchdog")
 
     # Doctor
     io.say("\nChecking everything:")

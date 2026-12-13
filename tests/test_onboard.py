@@ -216,6 +216,8 @@ def test_power_checks_explain_what_keeps_the_mac_reachable():
     fv = {"sleep": 0, "autorestart": 1, "laptop": False, "filevault": True, "autologin": False}
     assert by(doctor.power_checks(fv, False))["Power cut"].status == doctor.WARN
     assert by(doctor.power_checks(fv, True))["Power cut"].status == doctor.OK  # the watchdog covers it
+    assert by(doctor.power_checks(fv, False, brief_on=True))["Power cut"].status == doctor.OK  # so does the brief
+    assert "telegram setup" in by(doctor.power_checks(fv, False))["Power cut"].fix
     lap = by(doctor.power_checks({"sleep": 0, "laptop": True}, False))
     assert lap["Sleep"].status == doctor.WARN and "Power cut" not in lap
 
@@ -247,20 +249,20 @@ def test_every_sync_pings_the_watchdog_even_when_garmin_fails(fresh, pings):
     assert pings == ["https://hc-ping.example/abc"]
 
 
-def test_init_sets_up_the_watchdog_and_doctor_checks_it(fresh, pings, monkeypatch):
-    monkeypatch.setattr(onboard, "tailscale_name", lambda: None)
-    io = Scripted(["UTC", "", "", True, "long-enough-pw", "long-enough-pw", "https://x.example", False,
-                   True, "http://insecure", "https://hc-ping.example/ok"])
-    checks = onboard.run(fresh, io, make_app=lambda s: App(s, today=lambda: TODAY), get=no_net, mac=False)
+def test_watchdog_setup_checks_the_url_and_doctor_checks_it(fresh, pings):
+    io = Scripted(["http://insecure", "https://hc-ping.example/ok"])
+    assert onboard.watchdog_setup(fresh, io)
     assert fresh.read_config()["watchdog_url"] == "https://hc-ping.example/ok"
     assert "must start with https" in io.text
-    assert {c.name: c for c in checks}["Watchdog"].status == doctor.OK
+    by = {c.name: c for c in doctor.run(App(fresh, today=lambda: TODAY), online=True, get=no_net)}
+    assert by["Watchdog"].status == doctor.OK
     fresh.update_config(watchdog_url="https://dead.example/x")
     by = {c.name: c for c in doctor.run(App(fresh, today=lambda: TODAY), online=True, get=no_net)}
     assert by["Watchdog"].status == doctor.FAIL
 
 
-def test_doctor_suggests_a_watchdog_for_a_public_server(fresh):
-    fresh.update_config(public_url="https://box.example.ts.net")
-    by = {c.name: c for c in doctor.run(App(fresh, today=lambda: TODAY), online=False, get=no_net)}
-    assert by["Watchdog"].status == doctor.WARN and by["Watchdog"].fix == "peppermint watchdog"
+def test_watchdog_is_optional_so_doctor_does_not_nag(fresh, monkeypatch):
+    monkeypatch.setattr(onboard, "tailscale_name", lambda: None)
+    io = Scripted(["UTC", "", "", True, "long-enough-pw", "long-enough-pw", "https://x.example", False])
+    checks = onboard.run(fresh, io, make_app=lambda s: App(s, today=lambda: TODAY), get=no_net, mac=False)
+    assert not io.answers and "Watchdog" not in {c.name for c in checks}

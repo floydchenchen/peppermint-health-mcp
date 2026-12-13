@@ -82,7 +82,7 @@ uv run peppermint init
 | 4. Owner password | You use it to approve Claude and to open the dashboard. Only a hash is stored. |
 | 5. Public address | It finds Tailscale and, if you agree, turns on Funnel for this one port. |
 | 6. Always-on service | It starts at login, restarts itself and syncs every 30 minutes. |
-| 7. Phone | It connects a Telegram bot of your own and sends you a test message. Optionally it adds a free outside watchdog that tells you when the Mac goes offline. |
+| 7. Phone | It connects a Telegram bot of your own and sends you a test message. |
 
 At the end it checks everything and prints your connector URL.
 
@@ -135,7 +135,7 @@ You do not have to do anything: Peppermint syncs on its own. These commands are 
 | `peppermint garmin set-key --expires 365` | Saves a new Garmin key (days it lasts, or the date Garmin shows) |
 | `peppermint set-password` | Changes the owner password and signs out the dashboard |
 | `peppermint telegram setup` | Connects or replaces the Telegram bot |
-| `peppermint watchdog` | Adds an outside check that tells you when the Mac goes offline |
+| `peppermint watchdog` | Optional: a faster alert when the Mac goes offline (see FAQ) |
 | `peppermint revoke-all` | Signs out every Claude client and every dashboard session |
 
 Run them with `uv run` from the project folder, for example `uv run peppermint doctor`.
@@ -177,12 +177,14 @@ Workouts you delete or merge in Garmin Connect are removed on the next sync too,
 <details>
 <summary><b>What if the Mac itself goes down?</b></summary>
 
-Peppermint cannot tell you that it is down, so an outside service has to. Run `peppermint watchdog`: it walks you through a free [healthchecks.io](https://healthchecks.io) check that Peppermint pings after every sync. When the pings stop for an hour, healthchecks.io sends you an email or a Telegram message.
+The morning brief comes every day, by noon at the latest. If it does not come, the Mac, its network or the service is down. You need to set up nothing for this.
 
-`peppermint doctor` also checks what keeps a Mac reachable:
+`peppermint doctor` checks what keeps a Mac reachable:
 
 - **Sleep.** A sleeping Mac answers nothing. Set *Prevent automatic sleeping* in System Settings → Energy, or run `sudo pmset -a sleep 0`. A MacBook also sleeps when you close the lid.
-- **Power cuts.** `sudo pmset -a autorestart 1` turns the Mac back on when power returns. With FileVault on, it then waits at the login screen, and Peppermint starts only after you log in. That is how FileVault protects your disk, so the watchdog is the safe answer: it tells you when to go and log in.
+- **Power cuts.** `sudo pmset -a autorestart 1` turns the Mac back on when power returns. With FileVault on, it then waits at the login screen, and Peppermint starts only after you log in. That is how FileVault protects your disk. Turning FileVault off to avoid this is not worth it.
+
+Do you want to know within an hour, not by the next morning? Run `peppermint watchdog`. It connects a free outside check, for example from [healthchecks.io](https://healthchecks.io), and Peppermint pings it after every sync. When the pings stop, that service tells you by email or Telegram.
 </details>
 
 <details>
