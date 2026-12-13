@@ -27,29 +27,44 @@ def enabled() -> bool:
     return os.environ.get("PEPPERMINT_ALERTS", "1").strip().lower() not in {"0", "false", "no", "off"}
 
 
-def notify(settings, title: str, message: str) -> list[str]:
-    """Send on every configured channel. Returns the channels used; never raises."""
+def notify(settings, title: str, message: str, click: str | None = None, tags: str = "warning",
+           desktop: bool = True) -> list[str]:
+    """Send on every configured channel. Returns the channels used; never raises.
+    click: a URL the phone opens on tap (ntfy). desktop=False skips the macOS notification."""
     if not enabled():
         return []
     sent = []
     url = os.environ.get("PEPPERMINT_ALERT_URL") or settings.read_config().get("alert_url")
     if url:
         try:
-            req = urllib.request.Request(url, data=message.encode(), method="POST",
-                                         headers={"Title": title, "Tags": "warning", "Content-Type": "text/plain"})
+            headers = {"Title": title, "Tags": tags, "Content-Type": "text/plain; charset=utf-8"}
+            if click:
+                headers["Click"] = click
+            req = urllib.request.Request(url, data=message.encode("utf-8"), method="POST",
+                                         headers={k: _header(v) for k, v in headers.items()})
             urllib.request.urlopen(req, timeout=10).close()
             sent.append("webhook")
         except Exception as e:  # noqa: BLE001 - an alert must never break the sync loop
             log.warning("alert webhook failed: %s", e)
-    if sys.platform == "darwin":
+    if desktop and sys.platform == "darwin":
         script = f"display notification {_applescript(message)} with title {_applescript(title)}"
         try:
             subprocess.run(["osascript", "-e", script], capture_output=True, timeout=10)
             sent.append("macos")
         except Exception as e:  # noqa: BLE001
             log.warning("macOS notification failed: %s", e)
-    log.warning("ALERT %s: %s (sent via %s)", title, message, ", ".join(sent) or "log only")
+    log.log(logging.WARNING if tags == "warning" else logging.INFO, "notify %r via %s", title, ", ".join(sent) or "no channel")
     return sent
+
+
+def _header(v: str) -> str:
+    """Plain ASCII goes as is. Anything else (even latin-1 like '·', which ntfy would read as
+    broken UTF-8) is sent RFC 2047-encoded, which ntfy decodes."""
+    if v.isascii():
+        return v
+    import base64
+
+    return "=?UTF-8?B?" + base64.b64encode(v.encode("utf-8")).decode() + "?="
 
 
 def _applescript(s: str) -> str:

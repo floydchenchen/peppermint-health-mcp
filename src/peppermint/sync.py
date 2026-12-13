@@ -58,6 +58,7 @@ class SyncRunner:
                     out["garmin"] = g.sync_recent()
                     self.store.set_state("garmin", "last_error", None)
                     self._sync_ok()
+                    self._maybe_brief()
                 except (GarminPersonalError, Exception) as e:  # keep the loop alive whatever happens
                     log.exception("garmin sync failed")
                     self.store.set_state("garmin", "last_error", f"{dt.datetime.now():%Y-%m-%d %H:%M} {e}")
@@ -78,6 +79,25 @@ class SyncRunner:
         self.store.set_state("garmin", "last_counts", counts)
         self._check_key_expiry()
         return counts
+
+    def _maybe_brief(self) -> None:
+        svc = getattr(self, "service", None)  # set by App; the brief needs the shared numbers
+        if svc is None:
+            return
+        try:
+            from . import brief
+
+            brief.maybe_send(self.settings, self.store, svc, self.now())
+        except Exception:  # noqa: BLE001 - a brief problem must never break syncing
+            log.exception("morning brief failed")
+
+    def now(self) -> dt.datetime:
+        tz = self.settings.timezone
+        if tz:
+            from zoneinfo import ZoneInfo
+
+            return dt.datetime.now(ZoneInfo(tz)).replace(tzinfo=None)
+        return dt.datetime.now()
 
     def _sync_failed(self, err: Exception) -> None:
         streak = int(self.store.get_state("garmin", "fail_streak") or 0) + 1

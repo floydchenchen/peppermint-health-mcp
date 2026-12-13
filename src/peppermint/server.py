@@ -47,6 +47,7 @@ class App:
         self.store = Store(settings.db_path, settings.source_priority)
         self.service = HealthService(self.store, self.today, settings.timezone, max_hr=settings.max_hr)
         self.runner = SyncRunner(settings, self.store, self.today, transport=garmin_transport)
+        self.runner.service = self.service  # the morning brief uses the same numbers
 
 
 def build_server(app: App, public_url: str | None = None, password_hash: str | None = None):

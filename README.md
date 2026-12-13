@@ -48,6 +48,12 @@ Stale numbers look just like fresh ones, so Peppermint says so:
 
 Workouts you delete or merge in Garmin Connect, for example after a wrong auto-detection, are removed on the next sync too. That covers changes made within about 3 days, the window each sync re-reads. For older edits, run `peppermint backfill --start <date> --end <date>`.
 
+## Morning brief
+
+Once a day, a few minutes after your watch syncs last night's sleep, Peppermint pushes a short brief to your phone: readiness and what to do with it, sleep, HRV and resting HR against your norm, and training form. It comes when the data is in, not at a fixed hour that may come before it. If no night is recorded by noon, it goes out anyway and says so. Tapping it opens the dashboard. It uses the same numbers as Claude and the dashboard.
+
+Turn it on by setting `alert_url` (see above; it is on by default once a phone channel exists). `"brief_detail": "minimal"` in config.json keeps health numbers out of the push: you get only a nudge, and the numbers stay on your own server. Use it when a public push service such as ntfy.sh should not see them. `peppermint brief` prints today's brief and `peppermint brief --send` sends it now.
+
 ## Tools (15, all read-only except `sync_now`)
 
 `get_daily_overview` · `get_readiness` · `get_sleep` · `get_hrv` · `get_daily_metrics` · `get_intraday_heart_rate` · `list_workouts` · `get_workout` · `get_training_load` · `get_body_composition` · `get_trend` · `compare_periods` · `get_data_coverage` · `sync_now` · `garmin_raw`

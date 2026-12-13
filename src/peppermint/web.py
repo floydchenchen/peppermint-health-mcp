@@ -264,7 +264,7 @@ def page_today(svc) -> tuple[str, str]:
     r, o = svc.readiness(None), svc.daily_overview(None)
     night, day, hrv, form = o["last_night_sleep"], o["day"], o["hrv"], o["training_form"]
     score = r.get("score")
-    tone = "--good" if (score or 0) >= 70 else ("--warn" if (score or 0) >= 45 else "--bad")
+    tone = {"ready to push": "--good", "normal training": "--good", "keep it easy": "--warn"}.get(r.get("label"), "--bad")
     flags = "".join(f'<li>{_e(f)}</li>' for f in r.get("flags") or [])
     trained = r.get("already_trained_today")
     if trained:

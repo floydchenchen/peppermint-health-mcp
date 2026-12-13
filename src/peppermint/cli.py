@@ -11,6 +11,7 @@
   peppermint service install --public-url URL   always-on macOS service (launchd), syncs on its own
   peppermint service status | uninstall
   peppermint check                         call a few tools and print the result
+  peppermint brief [--send]                today's morning brief (print, or send it now)
   peppermint sync-token                    token for POST /internal/sync (external cron)
   peppermint revoke-all                    sign out every connected client
 """
@@ -139,6 +140,17 @@ def cmd_service(a, s: Settings):
         print(json.dumps(launchd.status(s, a.port), indent=1, default=str))
 
 
+def cmd_brief(a, s: Settings):
+    from . import brief
+
+    app = _app(s)
+    b = brief.compose(app.service, None, brief.detail(s))
+    print(b["title"] + "\n" + b["text"])
+    if a.send:
+        ok = brief.send(s, app.store, app.service)
+        print("\nSent." if ok else "\nNot sent: no channel set. Add alert_url to config.json (see README).")
+
+
 def cmd_check(a, s: Settings):
     from .server import build_server
 
@@ -217,6 +229,9 @@ def main(argv=None):
         p.set_defaults(fn=cmd_service)
 
     sub.add_parser("check").set_defaults(fn=cmd_check)
+    p = sub.add_parser("brief")
+    p.add_argument("--send", action="store_true", help="send it now on the alert channel")
+    p.set_defaults(fn=cmd_brief)
     sub.add_parser("sync-token").set_defaults(fn=cmd_sync_token)
     sub.add_parser("revoke-all").set_defaults(fn=cmd_revoke_all)
 
