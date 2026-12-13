@@ -6,6 +6,7 @@
   peppermint backfill --days 365           pull older Garmin history
   peppermint import FILE.jsonl             import history from a portable JSONL file
   peppermint import-athletedata FOLDER     import saved athletedata responses (one-time migration)
+  peppermint import-garmin-export ZIP      import history from a Garmin "Export Your Data" zip
   peppermint serve [--transport http --public-url URL]
   peppermint check                         call a few tools and print the result
   peppermint sync-token                    token for POST /internal/sync (external cron)
@@ -83,6 +84,15 @@ def cmd_import_athletedata(a, s: Settings):
     from .importers_athletedata import import_folder
 
     print(json.dumps(import_folder(_app(s).store, a.folder), indent=1))
+
+
+def cmd_import_garmin_export(a, s: Settings):
+    from .importers_garmin_export import import_garmin_export
+
+    try:
+        print(json.dumps(import_garmin_export(_app(s).store, a.zip), indent=1))
+    except (OSError, ValueError) as e:
+        sys.exit(str(e))
 
 
 def cmd_serve(a, s: Settings):
@@ -164,6 +174,10 @@ def main(argv=None):
     p = sub.add_parser("import-athletedata")
     p.add_argument("folder")
     p.set_defaults(fn=cmd_import_athletedata)
+
+    p = sub.add_parser("import-garmin-export")
+    p.add_argument("zip")
+    p.set_defaults(fn=cmd_import_garmin_export)
 
     p = sub.add_parser("serve")
     p.add_argument("--transport", choices=["stdio", "http"], default="stdio")

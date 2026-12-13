@@ -16,6 +16,7 @@ history import ──────┘   (one per source)  (one file)   └─ /ap
 git clone <repo> && cd peppermint-health-mcp && uv sync
 uv run peppermint garmin set-key --expires 2027-12-12   # key from Garmin Connect → Personal API Key
 uv run peppermint backfill --days 90                     # pull history (polite pace, ~3 requests/day of data)
+uv run peppermint import-garmin-export ~/Downloads/<id>_1.zip  # optional: older history from Garmin's "Export Your Data" zip
 uv run peppermint check                                  # see what Claude would see
 uv run peppermint set-password                           # owner password for remote access
 uv run peppermint serve --transport http --public-url https://<your-public-host>
