@@ -34,7 +34,7 @@ from starlette.responses import HTMLResponse, RedirectResponse, Response
 
 from .config import read_json, write_json_private
 
-SCOPE = "garmin.read"
+SCOPE = "health.read"  # all sources, read-only
 ACCESS_TTL = 24 * 3600
 REFRESH_TTL = 180 * 24 * 3600
 CODE_TTL = 300
@@ -280,15 +280,15 @@ font-size:15px;cursor:pointer;background:transparent;color:var(--ink)}button.go{
 
 
 def _page(msg: str) -> str:
-    return f"<!doctype html><meta name=viewport content='width=device-width,initial-scale=1'><title>Garmin Health MCP</title><style>{_CSS}</style><div class=card><h1>Garmin Health MCP</h1><p>{html.escape(msg)}</p></div>"
+    return f"<!doctype html><meta name=viewport content='width=device-width,initial-scale=1'><title>Peppermint Health</title><style>{_CSS}</style><div class=card><h1>Peppermint Health</h1><p>{html.escape(msg)}</p></div>"
 
 
 def _login_form(req: str, client_name: str, redirect_uri: Any, error: bool = False) -> str:
     err = "<p class=err>Wrong password.</p>" if error else ""
     return f"""<!doctype html><meta name=viewport content='width=device-width,initial-scale=1'>
-<title>Allow access · Garmin Health MCP</title><style>{_CSS}</style>
+<title>Allow access · Peppermint Health</title><style>{_CSS}</style>
 <form class=card method=post action=login>
-<h1>Allow access to your Garmin data?</h1>
+<h1>Allow access to your health data?</h1>
 <p><b>{html.escape(client_name)}</b> wants read-only access.<br>It will return to <code>{html.escape(str(redirect_uri))}</code></p>
 <input type=hidden name=req value="{html.escape(req)}">
 <input type=password name=password placeholder="Owner password" autocomplete=current-password autofocus>

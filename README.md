@@ -19,10 +19,16 @@ uv run peppermint backfill --days 90                     # pull history (polite 
 uv run peppermint import-garmin-export ~/Downloads/<id>_1.zip  # optional: older history from Garmin's "Export Your Data" zip
 uv run peppermint check                                  # see what Claude would see
 uv run peppermint set-password                           # owner password for remote access
-uv run peppermint serve --transport http --public-url https://<your-public-host>
+tailscale funnel --bg 8765                               # public HTTPS for port 8765 (first time: enable Funnel when asked)
+uv run peppermint service install --public-url https://<machine>.<tailnet>.ts.net
+uv run peppermint service status                         # running? last sync? public URL?
 ```
 
-Then in Claude, go to **Settings → Connectors → Add custom connector** and enter `https://<your-public-host>/mcp`. When the approval page opens, sign in with the owner password.
+`service install` runs Peppermint as a macOS launchd agent. It starts at login, restarts if it stops, and syncs every 30 minutes whether or not a Claude app is open. Logs go to `~/.peppermint/logs/server.log`. On Linux, run `peppermint serve --transport http --public-url ...` under systemd instead.
+
+Then in Claude, go to **Settings → Connectors → Add custom connector** and enter `https://<machine>.<tailnet>.ts.net/mcp`. When the approval page opens, sign in with the owner password. The connector then works on claude.ai, the phone apps and the desktop app.
+
+Why a public address: claude.ai connectors are called from Anthropic's servers, not from your device, so a tailnet-only address cannot work. Tailscale Funnel exposes only the port you name, and every request still needs an OAuth token that only the owner password can approve. Any HTTPS tunnel with a fixed address works (Cloudflare Tunnel with your own domain, ngrok static domain). Quick tunnels with a new address on every restart break the connector.
 
 For local-only use with Claude Desktop or Claude Code, run `peppermint serve`. It uses stdio and needs no password.
 

@@ -251,3 +251,26 @@ def test_readiness_notes_training_already_done_today(app):
     assert "load_note" in app.service.daily_overview(None)["training_form"]
     assert "estimated" in app.service.compare_periods("training_load", "2026-11-01", "2026-11-15",
                                                       "2026-11-16", "2026-11-30")["note"]
+
+
+def test_launchd_plist_runs_http_serve_from_this_python(app):
+    import sys
+
+    from peppermint.launchd import LABEL, build_plist
+
+    p = build_plist(app.settings, 8765)
+    assert p["Label"] == LABEL and p["KeepAlive"] and p["RunAtLoad"]
+    assert p["ProgramArguments"][:3] == [sys.executable, "-m", "peppermint.cli"]
+    assert p["ProgramArguments"][3:] == ["serve", "--transport", "http", "--host", "127.0.0.1", "--port", "8765"]
+    assert p["EnvironmentVariables"]["PEPPERMINT_HOME"] == str(app.settings.home)
+    assert p["StandardOutPath"].endswith("logs/server.log")
+
+
+def test_service_install_refuses_without_password(app, monkeypatch):
+    import sys
+
+    from peppermint import launchd
+
+    monkeypatch.setattr(sys, "platform", "darwin")
+    with pytest.raises(SystemExit, match="set-password"):
+        launchd.install(app.settings, 8765, "https://example.ts.net")

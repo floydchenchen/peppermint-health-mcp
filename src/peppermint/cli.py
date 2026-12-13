@@ -8,6 +8,8 @@
   peppermint import-athletedata FOLDER     import saved athletedata responses (one-time migration)
   peppermint import-garmin-export ZIP      import history from a Garmin "Export Your Data" zip
   peppermint serve [--transport http --public-url URL]
+  peppermint service install --public-url URL   always-on macOS service (launchd), syncs on its own
+  peppermint service status | uninstall
   peppermint check                         call a few tools and print the result
   peppermint sync-token                    token for POST /internal/sync (external cron)
   peppermint revoke-all                    sign out every connected client
@@ -121,6 +123,17 @@ def cmd_serve(a, s: Settings):
                 proxy_headers=True, forwarded_allow_ips="127.0.0.1")
 
 
+def cmd_service(a, s: Settings):
+    from . import launchd
+
+    if a.scmd == "install":
+        print(launchd.install(s, a.port, a.public_url))
+    elif a.scmd == "uninstall":
+        print(launchd.uninstall())
+    else:
+        print(json.dumps(launchd.status(s, a.port), indent=1, default=str))
+
+
 def cmd_check(a, s: Settings):
     from .server import build_server
 
@@ -187,6 +200,14 @@ def main(argv=None):
     p.add_argument("--no-auth", action="store_true")
     p.add_argument("--no-sync", action="store_true", help="don't run the background sync loop")
     p.set_defaults(fn=cmd_serve)
+
+    sv = sub.add_parser("service", help="always-on macOS service").add_subparsers(dest="scmd", required=True)
+    for name in ("install", "status", "uninstall"):
+        p = sv.add_parser(name)
+        p.add_argument("--port", type=int, default=int(os.environ.get("PORT", 8765)))
+        if name == "install":
+            p.add_argument("--public-url", help="the HTTPS address Claude will use, e.g. https://mac.tailnet.ts.net")
+        p.set_defaults(fn=cmd_service)
 
     sub.add_parser("check").set_defaults(fn=cmd_check)
     sub.add_parser("sync-token").set_defaults(fn=cmd_sync_token)
