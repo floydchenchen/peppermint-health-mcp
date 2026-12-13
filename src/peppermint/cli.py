@@ -12,6 +12,7 @@
   peppermint service status | uninstall
   peppermint check                         call a few tools and print the result
   peppermint brief [--send]                today's morning brief (print, or send it now)
+  peppermint telegram setup                send the brief and alerts to your own Telegram bot
   peppermint sync-token                    token for POST /internal/sync (external cron)
   peppermint revoke-all                    sign out every connected client
 """
@@ -151,6 +152,42 @@ def cmd_brief(a, s: Settings):
         print("\nSent." if ok else "\nNot sent: no channel set. Add alert_url to config.json (see README).")
 
 
+def cmd_telegram_setup(a, s: Settings):
+    import time
+
+    from . import alerts
+
+    print("1. In Telegram, open @BotFather, send /newbot, and follow the steps.")
+    print("2. BotFather gives you a token like 123456:ABC... Paste it below (it stays hidden).")
+    token = (os.environ.get("PEPPERMINT_TELEGRAM_TOKEN") or getpass.getpass("Bot token: ")).strip()
+    try:
+        bot = alerts.telegram_api(token, "getMe")
+    except Exception:  # noqa: BLE001 - never echo the token or a URL that holds it
+        sys.exit("Telegram did not accept that token. Copy it again from BotFather and retry.")
+    name = bot.get("username")
+    print(f"\n3. Now open https://t.me/{name} in Telegram, tap Start (or send any message). Waiting up to 2 minutes...")
+    chat, deadline, offset = None, time.time() + 120, None
+    while time.time() < deadline and not chat:
+        updates = alerts.telegram_api(token, "getUpdates", {"timeout": 20, **({"offset": offset} if offset else {})}, timeout=30)
+        for u in updates:
+            offset = u["update_id"] + 1
+            msg = u.get("message") or {}
+            if (msg.get("chat") or {}).get("type") == "private":
+                chat = str(msg["chat"]["id"])
+    if not chat:
+        sys.exit(f"No message reached @{name} in 2 minutes. Run this again and message the bot while it waits.")
+    alerts.telegram_send(token, chat, "Peppermint is connected",
+                         "Morning briefs and data alerts will come here. Reply is not needed.")
+    s.update_secrets(telegram_bot_token=token)
+    s.update_config(telegram_chat_id=chat)
+    print(f"Connected to @{name}. A test message is in your chat. The token is saved in {s.secrets_file} (owner-only).")
+    from .launchd import restart_if_installed
+
+    msg = restart_if_installed()
+    if msg:
+        print(msg)
+
+
 def cmd_check(a, s: Settings):
     from .server import build_server
 
@@ -229,6 +266,8 @@ def main(argv=None):
         p.set_defaults(fn=cmd_service)
 
     sub.add_parser("check").set_defaults(fn=cmd_check)
+    tg = sub.add_parser("telegram").add_subparsers(dest="tcmd", required=True)
+    tg.add_parser("setup").set_defaults(fn=cmd_telegram_setup)
     p = sub.add_parser("brief")
     p.add_argument("--send", action="store_true", help="send it now on the alert channel")
     p.set_defaults(fn=cmd_brief)

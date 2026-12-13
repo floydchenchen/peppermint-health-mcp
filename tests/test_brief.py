@@ -74,3 +74,50 @@ def test_off_without_a_phone_channel(app, monkeypatch):
 def test_non_latin1_headers_are_encoded():
     assert _header("Peppermint · Sat") == "=?UTF-8?B?UGVwcGVybWludCDCtyBTYXQ=?="
     assert _header("plain") == "plain"
+
+
+def test_telegram_channel_sends_html_with_a_dashboard_button(app, monkeypatch):
+    import json as _json
+
+    from peppermint import alerts as al
+
+    calls = []
+
+    class Resp:
+        def __init__(self, body): self.body = body
+        def read(self): return self.body
+        def __enter__(self): return self
+        def __exit__(self, *a): return False
+        def close(self): pass
+
+    def fake_urlopen(req, timeout=0):
+        calls.append((req.full_url, _json.loads(req.data)))
+        return Resp(b'{"ok": true, "result": {}}')
+
+    monkeypatch.setenv("PEPPERMINT_ALERTS", "1")
+    monkeypatch.setattr(al.sys, "platform", "linux")  # no desktop notification in tests
+    monkeypatch.setattr(al.urllib.request, "urlopen", fake_urlopen)
+    app.settings.update_secrets(telegram_bot_token="123:abc")
+    app.settings.update_config(telegram_chat_id="42")
+    assert al.has_phone_channel(app.settings) and brief.enabled(app.settings)
+    sent = al.notify(app.settings, "Peppermint · Sat", "Sleep <6h & more", click="https://pm.example/app")
+    assert sent == ["telegram"]
+    url, body = calls[0]
+    assert url == "https://api.telegram.org/bot123:abc/sendMessage" and body["chat_id"] == "42"
+    assert body["text"] == "<b>Peppermint · Sat</b>\nSleep &lt;6h &amp; more" and body["parse_mode"] == "HTML"
+    assert body["reply_markup"]["inline_keyboard"][0][0]["url"] == "https://pm.example/app"
+
+
+def test_telegram_failure_never_logs_the_token(app, monkeypatch, caplog):
+    from peppermint import alerts as al
+
+    def boom(req, timeout=0):
+        raise OSError(f"cannot reach {req.full_url}")
+
+    monkeypatch.setenv("PEPPERMINT_ALERTS", "1")
+    monkeypatch.setattr(al.sys, "platform", "linux")
+    monkeypatch.setattr(al.urllib.request, "urlopen", boom)
+    app.settings.update_secrets(telegram_bot_token="999:secret-token")
+    app.settings.update_config(telegram_chat_id="42")
+    assert al.notify(app.settings, "t", "m") == []
+    assert "secret-token" not in caplog.text

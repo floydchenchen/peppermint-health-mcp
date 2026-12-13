@@ -5,10 +5,11 @@ after the watch syncs on waking), not at a fixed hour that may come before the d
     peppermint brief --send     send it now (to test the channel)
 
 It goes out on the alert channels (see alerts.py). Config (config.json or env):
-    morning_brief   true/false  (PEPPERMINT_BRIEF). Default: on when an alert_url is set.
+    morning_brief   true/false  (PEPPERMINT_BRIEF). Default: on when a phone channel
+                    (Telegram or a webhook) is set up.
     brief_detail    "full" | "minimal" (PEPPERMINT_BRIEF_DETAIL). Default "full".
                     minimal = no health numbers in the push, only a link to the dashboard,
-                    for when the push service (e.g. ntfy.sh) should not see them.
+                    for when the push service should not see them.
 If no night is recorded by noon, the brief goes out anyway and says so.
 Every number comes from HealthService, the same as Claude and the dashboard.
 """
@@ -43,7 +44,7 @@ def _setting(settings, key: str, env: str):
 def enabled(settings) -> bool:
     v = _setting(settings, "morning_brief", "PEPPERMINT_BRIEF")
     if v is None:  # default: on when there is a channel that reaches the owner's phone
-        return bool(os.environ.get("PEPPERMINT_ALERT_URL") or settings.read_config().get("alert_url"))
+        return alerts.has_phone_channel(settings)
     return str(v).strip().lower() in {"1", "true", "yes", "on"}
 
 

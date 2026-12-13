@@ -43,7 +43,7 @@ Every number comes from the same service the MCP tools use, so the dashboard and
 Stale numbers look just like fresh ones, so Peppermint says so:
 
 - Every tool result gets a `data_warning` when the last good sync is over 2 hours old, when sync has failed twice in a row, or when the Garmin key is rejected or expires within 14 days. The server tells Claude to mention it first. The dashboard shows the same warning as a banner.
-- An alert goes out after 3 failed syncs in a row (about 1.5 hours), again when sync works again, and 14, 7, 3, 1 and 0 days before the key expires. On macOS it is a desktop notification. To get it on your phone, set `PEPPERMINT_ALERT_URL` (or `alert_url` in config.json) to an [ntfy](https://ntfy.sh) topic URL or any webhook that accepts plain text. Alerts carry status only, never health data. `PEPPERMINT_ALERTS=0` turns them off.
+- An alert goes out after 3 failed syncs in a row (about 1.5 hours), again when sync works again, and 14, 7, 3, 1 and 0 days before the key expires. On macOS it is a desktop notification. To get it on your phone, connect a Telegram bot of your own (see below). A webhook also works: set `PEPPERMINT_ALERT_URL` (or `alert_url` in config.json) to any endpoint that accepts plain text, such as an [ntfy](https://ntfy.sh) topic. In our test, ntfy on iOS showed messages in the app but did not push them. Alerts carry status only, never health data. `PEPPERMINT_ALERTS=0` turns them off.
 - Network timeouts are retried like server errors. One failed sync while the data is still fresh is not a warning, because the next sync usually fixes it.
 
 Workouts you delete or merge in Garmin Connect, for example after a wrong auto-detection, are removed on the next sync too. That covers changes made within about 3 days, the window each sync re-reads. For older edits, run `peppermint backfill --start <date> --end <date>`.
@@ -52,7 +52,13 @@ Workouts you delete or merge in Garmin Connect, for example after a wrong auto-d
 
 Once a day, a few minutes after your watch syncs last night's sleep, Peppermint pushes a short brief to your phone: readiness and what to do with it, sleep, HRV and resting HR against your norm, and training form. It comes when the data is in, not at a fixed hour that may come before it. If no night is recorded by noon, it goes out anyway and says so. Tapping it opens the dashboard. It uses the same numbers as Claude and the dashboard.
 
-Turn it on by setting `alert_url` (see above; it is on by default once a phone channel exists). `"brief_detail": "minimal"` in config.json keeps health numbers out of the push: you get only a nudge, and the numbers stay on your own server. Use it when a public push service such as ntfy.sh should not see them. `peppermint brief` prints today's brief and `peppermint brief --send` sends it now.
+To get it on your phone, connect a Telegram bot of your own:
+
+1. In Telegram, open @BotFather, send `/newbot` and follow the steps. It gives you a bot token.
+2. Run `uv run peppermint telegram setup` and paste the token. It is not shown and is stored only in `~/.peppermint/secrets.json`.
+3. Open the `t.me/...` link it prints and tap **Start**. Setup finds your chat, sends a test message and restarts the service.
+
+The brief is on by default once a phone channel (Telegram or a webhook) exists; `"morning_brief": false` turns it off. `"brief_detail": "minimal"` in config.json keeps health numbers out of the push: you get only a nudge, and the numbers stay on your own server. Use it when the push service should not see them. `peppermint brief` prints today's brief and `peppermint brief --send` sends it now.
 
 ## Tools (15, all read-only except `sync_now`)
 

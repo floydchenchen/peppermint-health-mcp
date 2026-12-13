@@ -1,16 +1,21 @@
 """Tell the owner when syncing breaks or the Garmin key is about to expire, instead of
 letting Claude answer from stale data without anyone noticing.
 
-Channels (both optional, both carry status only, never health data):
-- macOS notification on the server (on by default on macOS).
+Channels (all optional):
+- Telegram: a bot of your own (`peppermint telegram setup`). Token in secrets.json, chat id
+  in config.json. Reliable push on iPhone and Android.
 - A webhook: PEPPERMINT_ALERT_URL or config "alert_url". The message is POSTed as plain
   text with a Title header, which works as is with ntfy (https://ntfy.sh/<your-topic>, or a
   self-hosted ntfy) and with most "incoming webhook" endpoints that accept text.
+- macOS notification on the server (on by default on macOS; alerts only, not the brief).
+Alerts carry status only; the morning brief may carry health numbers (see brief.py).
 Set PEPPERMINT_ALERTS=0 to turn alerts off (the test suite does).
 """
 
 from __future__ import annotations
 
+import html
+import json
 import logging
 import os
 import subprocess
@@ -34,6 +39,13 @@ def notify(settings, title: str, message: str, click: str | None = None, tags: s
     if not enabled():
         return []
     sent = []
+    tg_token, tg_chat = telegram_config(settings)
+    if tg_token and tg_chat:
+        try:
+            telegram_send(tg_token, tg_chat, title, message, click)
+            sent.append("telegram")
+        except Exception as e:  # noqa: BLE001
+            log.warning("telegram alert failed: %s", type(e).__name__)  # never log the URL: it holds the token
     url = os.environ.get("PEPPERMINT_ALERT_URL") or settings.read_config().get("alert_url")
     if url:
         try:
@@ -55,6 +67,36 @@ def notify(settings, title: str, message: str, click: str | None = None, tags: s
             log.warning("macOS notification failed: %s", e)
     log.log(logging.WARNING if tags == "warning" else logging.INFO, "notify %r via %s", title, ", ".join(sent) or "no channel")
     return sent
+
+
+def has_phone_channel(settings) -> bool:
+    tok, chat = telegram_config(settings)
+    return bool((tok and chat) or os.environ.get("PEPPERMINT_ALERT_URL") or settings.read_config().get("alert_url"))
+
+
+def telegram_config(settings) -> tuple[str | None, str | None]:
+    tok = os.environ.get("PEPPERMINT_TELEGRAM_TOKEN") or settings.read_secrets().get("telegram_bot_token")
+    chat = os.environ.get("PEPPERMINT_TELEGRAM_CHAT") or settings.read_config().get("telegram_chat_id")
+    return tok, (str(chat) if chat else None)
+
+
+def telegram_api(token: str, method: str, payload: dict | None = None, timeout: int = 15) -> dict:
+    req = urllib.request.Request(f"https://api.telegram.org/bot{token}/{method}",
+                                 data=json.dumps(payload or {}).encode(), method="POST",
+                                 headers={"Content-Type": "application/json"})
+    with urllib.request.urlopen(req, timeout=timeout) as r:
+        out = json.loads(r.read())
+    if not out.get("ok"):
+        raise RuntimeError(out.get("description") or "Telegram said not ok")
+    return out["result"]
+
+
+def telegram_send(token: str, chat_id: str, title: str, message: str, click: str | None = None) -> None:
+    payload = {"chat_id": chat_id, "parse_mode": "HTML", "disable_web_page_preview": True,
+               "text": f"<b>{html.escape(title)}</b>\n{html.escape(message)}"}
+    if click and click.startswith("https://"):
+        payload["reply_markup"] = {"inline_keyboard": [[{"text": "Open dashboard", "url": click}]]}
+    telegram_api(token, "sendMessage", payload)
 
 
 def _header(v: str) -> str:
