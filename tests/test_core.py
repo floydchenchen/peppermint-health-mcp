@@ -274,3 +274,22 @@ def test_service_install_refuses_without_password(app, monkeypatch):
     monkeypatch.setattr(sys, "platform", "darwin")
     with pytest.raises(SystemExit, match="set-password"):
         launchd.install(app.settings, 8765, "https://example.ts.net")
+
+
+def test_workouts_deleted_in_garmin_are_removed_on_resync(app, fake):
+    backfill(app, 7)
+    ids = {w["source_id"] for w in app.store.workouts("2026-12-06", "2026-12-12")}
+    assert len(ids) == 3  # Tue/Thu/Sat tennis in the fake
+    gone = min(ids)
+    fake.deleted.add(int(gone))  # the owner deletes a wrongly detected session in Garmin Connect
+    out = backfill(app, 7)
+    assert out["workout_removed"] == 1
+    assert gone not in {w["source_id"] for w in app.store.workouts("2026-12-06", "2026-12-12")}
+    assert not app.store._rows("SELECT 1 FROM raw WHERE kind='activity' AND key=?", (gone,))
+
+
+def test_an_empty_activity_list_does_not_wipe_workouts(app, fake):
+    backfill(app, 7)
+    fake.no_activities = True  # Garmin hiccup: 200 with []
+    assert backfill(app, 7)["workout_removed"] == 0
+    assert len(app.store.workouts("2026-12-06", "2026-12-12")) == 3

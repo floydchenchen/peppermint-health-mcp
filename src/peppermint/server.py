@@ -26,6 +26,7 @@ connected sources (Garmin, Apple Health, ...) into one store.
 Dates are YYYY-MM-DD in the owner's local time; sleep is dated by the morning of waking.
 Start with get_daily_overview ("how am I today"), get_readiness ("should I train hard"),
 get_trend / compare_periods ("is X going up"), list_workouts -> get_workout.
+If a result has data_warning, tell the user first that the data may be out of date, and why.
 If numbers look stale, check get_data_coverage and call sync_now. Not medical advice.
 """
 

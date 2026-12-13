@@ -18,9 +18,11 @@ def app(tmp_path, monkeypatch, fake):
     monkeypatch.setenv("PEPPERMINT_HOME", str(tmp_path))
     monkeypatch.setenv("PEPPERMINT_SYNC_MINUTES", "0")
     monkeypatch.setenv("PEPPERMINT_TIMEZONE", "UTC")
+    monkeypatch.setenv("PEPPERMINT_ALERTS", "0")  # no desktop notifications from the test suite
     import peppermint.sources.garmin_personal as gp
 
     monkeypatch.setattr(gp, "MIN_INTERVAL_S", 0)
+    monkeypatch.setattr(gp, "RETRY_SCALE", 0)
     s = Settings.load()
     s.update_secrets(garmin_personal_api_key=KEY)
     return App(s, today=lambda: TODAY, garmin_transport=fake.transport())

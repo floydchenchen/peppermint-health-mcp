@@ -9,6 +9,7 @@ import threading
 import time
 from typing import Callable
 
+from . import alerts
 from .config import Settings
 from .sources.garmin_personal import GarminPersonalClient, GarminPersonalError, GarminPersonalSync
 from .store import Store
@@ -56,10 +57,12 @@ class SyncRunner:
                 try:
                     out["garmin"] = g.sync_recent()
                     self.store.set_state("garmin", "last_error", None)
+                    self._sync_ok()
                 except (GarminPersonalError, Exception) as e:  # keep the loop alive whatever happens
                     log.exception("garmin sync failed")
                     self.store.set_state("garmin", "last_error", f"{dt.datetime.now():%Y-%m-%d %H:%M} {e}")
                     out["garmin"] = f"error: {e}"
+                    self._sync_failed(e)
             self._check_key_expiry()
             return out
         finally:
@@ -76,6 +79,22 @@ class SyncRunner:
         self._check_key_expiry()
         return counts
 
+    def _sync_failed(self, err: Exception) -> None:
+        streak = int(self.store.get_state("garmin", "fail_streak") or 0) + 1
+        self.store.set_state("garmin", "fail_streak", streak)
+        if streak == alerts.FAIL_STREAK_ALERT:  # once per outage, not every 30 minutes
+            alerts.notify(self.settings, "Peppermint: Garmin sync is failing",
+                          f"{streak} syncs in a row failed. Claude and the dashboard are showing older data. "
+                          f"Last error: {str(err)[:200]}")
+
+    def _sync_ok(self) -> None:
+        streak = int(self.store.get_state("garmin", "fail_streak") or 0)
+        if streak >= alerts.FAIL_STREAK_ALERT:
+            alerts.notify(self.settings, "Peppermint: Garmin sync works again",
+                          f"Synced after {streak} failed attempts. Data is current again.")
+        if streak:
+            self.store.set_state("garmin", "fail_streak", 0)
+
     def _check_key_expiry(self) -> None:
         exp = self.settings.read_config().get("garmin_key_expires")
         self.store.set_state("garmin", "key_expires", exp)
@@ -83,6 +102,13 @@ class SyncRunner:
             left = (dt.date.fromisoformat(exp) - self.today()).days
             if left <= 14:
                 log.warning("Garmin Personal API key expires in %s days (%s). Make a new one and run: peppermint garmin set-key", left, exp)
+            mark = left if left in alerts.KEY_ALERT_DAYS else ("expired" if left < 0 else None)
+            if mark is not None and self.store.get_state("garmin", "key_alert_sent") != f"{exp}:{mark}":
+                self.store.set_state("garmin", "key_alert_sent", f"{exp}:{mark}")
+                alerts.notify(self.settings, "Peppermint: Garmin key " + ("expired" if left < 0 else "expires soon"),
+                              (f"The Garmin Personal API key expired on {exp}." if left < 0 else
+                               f"The Garmin Personal API key expires in {left} days ({exp}).") +
+                              " Make a new key in Garmin Connect, then run: peppermint garmin set-key --expires <date>")
 
     def start(self) -> None:
         if self._thread or self.settings.sync_interval_min <= 0:

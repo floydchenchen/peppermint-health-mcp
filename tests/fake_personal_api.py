@@ -31,6 +31,8 @@ class FakePersonalAPI:
         self.tokens_issued = 0
         self.valid_tokens: set[str] = set()
         self.revoke_next = False
+        self.deleted: set[int] = set()  # activity ids the owner deleted in Garmin Connect
+        self.no_activities = False      # simulate Garmin answering [] by mistake
 
     def transport(self) -> httpx.MockTransport:
         return httpx.MockTransport(self.handle)
@@ -97,6 +99,7 @@ class FakePersonalAPI:
                                  "hrTimeInZone_1": 600.0, "hrTimeInZone_2": 1500.0, "hrTimeInZone_3": 2100.0,
                                  "hrTimeInZone_4": 1000.0, "hrTimeInZone_5": 200.0})
                 d += dt.timedelta(days=1)
+            acts = [] if self.no_activities else [x for x in acts if x["activityId"] not in self.deleted]
             start, limit = int(q.get("start", 0)), int(q.get("limit", 100))
             return httpx.Response(200, json=acts[start:start + limit])
         if path.startswith("/weight-service/weight/range/"):

@@ -141,6 +141,8 @@ border:1px solid var(--line);background:var(--card);color:var(--ink);font-size:1
 .login button{width:100%;padding:12px;border-radius:10px;border:0;background:var(--accent);color:#fff;font-size:15px;cursor:pointer}
 .err{color:var(--bad);font-size:14px}select{font:inherit;padding:5px 8px;border-radius:8px;border:1px solid var(--line);
 background:var(--card);color:var(--ink)}
+.banner{background:color-mix(in srgb,var(--bad) 12%,var(--card));border-bottom:1px solid var(--bad);
+padding:10px 20px;font-size:14px}.banner code{font-size:12px}
 .only-narrow{display:none}.cw{overflow-x:auto;-webkit-overflow-scrolling:touch}
 @media (max-width:560px){.hero .big{font-size:44px}main{padding:16px 12px 40px}
 header{position:static;padding:8px 12px;gap:6px 10px}header nav a{padding:5px 7px}header .right{margin-left:0;width:100%;justify-content:space-between}
@@ -200,7 +202,8 @@ def _f(v: Any, digits: int = 0, unit: str = "") -> str:
     return (f"{n:,.{digits}f}" if digits else f"{n:,.0f}") + unit
 
 
-def _page(title: str, body: str, active: str = "", last_sync: str | None = None, nonce: str = "") -> HTMLResponse:
+def _page(title: str, body: str, active: str = "", last_sync: str | None = None, nonce: str = "",
+          warning: str | None = None) -> HTMLResponse:
     nav = "".join(f'<a href="{h}" class="{"on" if h == active else ""}">{n}</a>' for h, n in NAV)
     sync = ""
     if last_sync:
@@ -210,8 +213,16 @@ def _page(title: str, body: str, active: str = "", last_sync: str | None = None,
             f'</div></header>') if active else ""
     doc = (f'<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,'
            f'initial-scale=1"><meta name="robots" content="noindex"><title>{_e(title)} · Peppermint</title>'
-           f'<style>{CSS}</style><body>{head}{body}<script nonce="{nonce}">{JS}</script></body></html>')
+           f'<style>{CSS}</style><body>{head}{_banner(warning)}{body}<script nonce="{nonce}">{JS}</script></body></html>')
     return HTMLResponse(doc)
+
+
+def _banner(warning: str | None) -> str:
+    if not warning:
+        return ""
+    return (f'<div class="banner" role="alert"><b>Data may be out of date.</b> '
+            f'{_e(warning.removeprefix("Data may be out of date: "))} '
+            f'<span class="muted">Check with <code>peppermint service status</code> on the server.</span></div>')
 
 
 def _secure(resp: Response, nonce: str) -> Response:
@@ -485,8 +496,8 @@ def register_web(mcp, app) -> WebAuth:
 
     def render(title: str, body: str, active: str) -> Response:
         n = nonce()
-        last = svc.store.get_state("garmin", "last_sync")
-        return _secure(_page(title, body, active, last, n), n)
+        f = svc.freshness()
+        return _secure(_page(title, body, active, f["last_sync"], n, f["warning"]), n)
 
     def guarded(builder, active: str):
         async def handler(request: Request):

@@ -27,9 +27,14 @@ def register_tools(server: Any, svc: HealthService, runner: SyncRunner) -> None:
             @functools.wraps(fn)
             async def wrapped(*a, **k):
                 try:
-                    return await fn(*a, **k)
+                    out = await fn(*a, **k)
                 except ValueError as e:
                     raise ToolError(str(e)) from e
+                if isinstance(out, dict):  # a stale or failing sync is never silent
+                    warning = svc.freshness()["warning"]
+                    if warning:
+                        out = {"data_warning": warning, **out}
+                return out
 
             kw.setdefault("annotations", ToolAnnotations(readOnlyHint=read_only, openWorldHint=not read_only))
             return server.tool(**kw)(wrapped)

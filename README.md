@@ -38,6 +38,16 @@ Open `https://<your-public-host>/app` and sign in with the owner password. It ha
 
 Every number comes from the same service the MCP tools use, so the dashboard and Claude always agree. Charts are SVG drawn on the server; the page loads nothing from third parties. Hover or tap a chart for exact values, and open "Show data" for the table. Sessions last 30 days. `set-password` and `revoke-all` end all of them.
 
+## When data goes stale
+
+Stale numbers look just like fresh ones, so Peppermint says so:
+
+- Every tool result gets a `data_warning` when the last good sync is over 2 hours old, when sync has failed twice in a row, or when the Garmin key is rejected or expires within 14 days. The server tells Claude to mention it first. The dashboard shows the same warning as a banner.
+- An alert goes out after 3 failed syncs in a row (about 1.5 hours), again when sync works again, and 14, 7, 3, 1 and 0 days before the key expires. On macOS it is a desktop notification. To get it on your phone, set `PEPPERMINT_ALERT_URL` (or `alert_url` in config.json) to an [ntfy](https://ntfy.sh) topic URL or any webhook that accepts plain text. Alerts carry status only, never health data. `PEPPERMINT_ALERTS=0` turns them off.
+- Network timeouts are retried like server errors. One failed sync while the data is still fresh is not a warning, because the next sync usually fixes it.
+
+Workouts you delete or merge in Garmin Connect, for example after a wrong auto-detection, are removed on the next sync too. That covers changes made within about 3 days, the window each sync re-reads. For older edits, run `peppermint backfill --start <date> --end <date>`.
+
 ## Tools (15, all read-only except `sync_now`)
 
 `get_daily_overview` · `get_readiness` · `get_sleep` · `get_hrv` · `get_daily_metrics` · `get_intraday_heart_rate` · `list_workouts` · `get_workout` · `get_training_load` · `get_body_composition` · `get_trend` · `compare_periods` · `get_data_coverage` · `sync_now` · `garmin_raw`

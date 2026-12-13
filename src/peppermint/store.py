@@ -104,6 +104,18 @@ class Store:
                 n += 1
         return n
 
+    def remove_workouts_not_in(self, source: str, start: str, end: str, keep_ids: set[str]) -> list[str]:
+        """Delete this source's workouts dated start..end whose id is not in keep_ids (the
+        source no longer has them: deleted or merged by the user). Returns the removed ids."""
+        with self._lock, self._conn:
+            ids = [r[0] for r in self._conn.execute(
+                "SELECT source_id FROM workout WHERE source=? AND date BETWEEN ? AND ?", (source, start, end))]
+            gone = [i for i in ids if i not in keep_ids]
+            for i in gone:
+                self._conn.execute("DELETE FROM workout WHERE source=? AND source_id=?", (source, i))
+                self._conn.execute("DELETE FROM raw WHERE source=? AND kind='activity' AND key=?", (source, i))
+        return gone
+
     def put_samples(self, source: str, metric: str, points: Iterable[tuple[int, float]]) -> int:
         pts = [(source, metric, int(ts), float(v)) for ts, v in points if v is not None]
         with self._lock, self._conn:

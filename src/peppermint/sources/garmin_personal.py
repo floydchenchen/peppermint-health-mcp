@@ -27,6 +27,7 @@ log = logging.getLogger(__name__)
 SOURCE = "garmin"
 TOKEN_PATH = "/personalapitoken-service/personal-api/personal-api-key/token"
 MIN_INTERVAL_S = 0.6  # be polite: at most ~100 requests/min
+RETRY_SCALE = 1.0     # back-off multiplier (tests set 0)
 
 
 class GarminPersonalError(RuntimeError):
@@ -93,13 +94,18 @@ class GarminPersonalClient:
                 if wait > 0:
                     time.sleep(wait)
                 self._last = time.time()
-                r = self._http.get(path, params={k: v for k, v in (params or {}).items() if v is not None},
-                                   headers={"Authorization": f"Bearer {self._ensure_token()}", "Accept": "application/json"})
+                try:
+                    r = self._http.get(path, params={k: v for k, v in (params or {}).items() if v is not None},
+                                       headers={"Authorization": f"Bearer {self._ensure_token()}", "Accept": "application/json"})
+                except httpx.TransportError as e:  # timeouts, dropped connections: transient, like a 5xx
+                    log.warning("Garmin %s: %s (attempt %d)", path, type(e).__name__, attempt + 1)
+                    time.sleep(min(60, 5 * 2**attempt) * RETRY_SCALE)
+                    continue
                 if r.status_code == 401 and attempt == 0:
                     self._token = None  # token revoked early: exchange once more
                     continue
                 if r.status_code == 429 or r.status_code >= 500:
-                    time.sleep(min(60, 5 * 2**attempt))
+                    time.sleep(min(60, 5 * 2**attempt) * RETRY_SCALE)
                     continue
                 if r.status_code in (204, 404):
                     return None
@@ -289,7 +295,8 @@ class GarminPersonalSync:
         self.today = today
 
     def sync_days(self, start: dt.date, end: dt.date, intraday: bool = False) -> dict:
-        counts = {"daily": 0, "sleep": 0, "hrv": 0, "workout": 0, "body": 0, "hr_samples": 0, "errors": 0}
+        counts = {"daily": 0, "sleep": 0, "hrv": 0, "workout": 0, "workout_removed": 0, "body": 0,
+                  "hr_samples": 0, "errors": 0}
         for d in date_list(start, end):
             for kind, fetch, mapper, table in (
                 ("daily", self.c.daily_summary, map_daily, "daily"),
@@ -324,6 +331,7 @@ class GarminPersonalSync:
                 for a in acts:
                     self.store.put_raw(SOURCE, "activity", str(a.get("activityId")), a)
                 counts["workout"] += self.store.upsert("workout", [r for r in map(map_activity, acts) if r])
+                counts["workout_removed"] += self._drop_deleted(s.isoformat(), e.isoformat(), acts)
                 w = self.c.weight(s.isoformat(), e.isoformat())
                 counts["body"] += self.store.upsert("body", map_weight(w))
             except GarminPersonalError as err:
@@ -333,6 +341,19 @@ class GarminPersonalSync:
                 counts["errors"] += 1
             s = e + dt.timedelta(days=1)
         return counts
+
+    def _drop_deleted(self, start: str, end: str, acts: list[dict]) -> int:
+        """Workouts the owner deleted or merged in Garmin Connect (often after a wrong
+        auto-detection) must go here too, or counts and load stay too high. Guard: an empty
+        list while we hold workouts for those days looks like a Garmin hiccup, not a purge."""
+        keep = {str(a.get("activityId")) for a in acts if a.get("activityId") is not None}
+        if not keep and self.store.workouts(start, end, SOURCE, include_duplicates=True):
+            log.warning("Garmin returned no activities for %s..%s but we have some; not removing any", start, end)
+            return 0
+        gone = self.store.remove_workouts_not_in(SOURCE, start, end, keep)
+        if gone:
+            log.info("removed %d workout(s) no longer in Garmin: %s", len(gone), ", ".join(gone))
+        return len(gone)
 
     def sync_recent(self) -> dict:
         """The routine job: last few days + any gap since the previous successful sync."""

@@ -11,6 +11,8 @@ from . import analytics as A
 from .store import Store
 
 MAX_RANGE_DAYS = 400
+STALE_HOURS = 2  # sync runs every 30 min; past this, say so
+KEY_WARN_DAYS = 14
 WORKOUT_RANGE_DAYS = 1100  # ~3 years: list_workouts summarizes, so long ranges stay small
 PMC_WARMUP_DAYS = 365  # CTL (42-day EWMA) needs ~1 year to forget its zero start
 
@@ -404,9 +406,38 @@ class HealthService:
             out["note"] = "Daily training load (rest days count as 0). x7 for a weekly figure. " + A.LOAD_NOTE
         return out
 
+    def freshness(self) -> dict:
+        """Is the data current? Claude and the dashboard both show `warning` when it is not,
+        so a broken sync is never silent (stale numbers look just like fresh ones)."""
+        st = self.store
+        last, err, exp = st.get_state("garmin", "last_sync"), st.get_state("garmin", "last_error"), st.get_state("garmin", "key_expires")
+        hours = None
+        problems: list[str] = []
+        if last:
+            hours = round((dt.datetime.now() - dt.datetime.fromisoformat(last)).total_seconds() / 3600, 1)
+            if hours > STALE_HOURS:
+                problems.append(f"the last successful Garmin sync was {hours:.0f} hours ago ({last[:16].replace('T', ' ')}), "
+                                f"so the newest data may be missing")
+        else:
+            problems.append("Garmin has never synced on this server")
+        streak = int(st.get_state("garmin", "fail_streak") or 0)
+        needs_action = bool(err) and ("key" in err.lower() or "refused" in err.lower())
+        if err and (streak >= 2 or needs_action or (hours or 0) > STALE_HOURS):  # one blip that the next sync fixes is noise
+            problems.append(f"the last sync failed: {err}")
+        days_left = None
+        if exp:
+            days_left = (dt.date.fromisoformat(exp) - self.today()).days
+            if days_left < 0:
+                problems.append(f"the Garmin API key expired on {exp}; make a new one and run: peppermint garmin set-key")
+            elif days_left <= KEY_WARN_DAYS:
+                problems.append(f"the Garmin API key expires in {days_left} days ({exp}); make a new one soon")
+        return {"last_sync": last, "hours_since_sync": hours, "key_days_left": days_left,
+                "warning": ("Data may be out of date: " + "; ".join(problems) + ".") if problems else None}
+
     def coverage(self) -> dict:
         st = self.store
         return {
+            "freshness": self.freshness(),
             "tables": st.coverage(),
             "garmin": {k: st.get_state("garmin", k) for k in ("last_sync", "last_counts", "key_expires", "last_error")},
             "server_today": self.today().isoformat(),
