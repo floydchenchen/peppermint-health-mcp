@@ -16,6 +16,7 @@ import secrets
 import threading
 import time
 from pathlib import Path
+from urllib.parse import urlsplit
 from typing import Any
 
 from mcp.server.auth.provider import (
@@ -122,7 +123,7 @@ class OwnerOAuthProvider:
         self._pending = {k: v for k, v in self._pending.items() if v["expires_at"] > now}
 
     def _redirect_ok(self, uri: str) -> bool:
-        return any(uri.startswith(p) for p in self.allowed_redirect_prefixes)
+        return redirect_allowed(uri, self.allowed_redirect_prefixes)
 
     # -------- clients (dynamic registration)
     async def get_client(self, client_id: str) -> OAuthClientInformationFull | None:
@@ -179,15 +180,15 @@ class OwnerOAuthProvider:
             req = request.query_params.get("req", "")
             p = self._pending.get(req)
             if not p or p["expires_at"] < time.time():
-                return HTMLResponse(_page("This sign-in link expired. Go back and try connecting again."), 400)
-            return HTMLResponse(_login_form(req, p["client_name"], p["params"].redirect_uri))
+                return _html(_page("This sign-in link expired. Go back and try connecting again."), 400)
+            return _html(_login_form(req, p["client_name"], p["params"].redirect_uri))
 
         form = await request.form()
         req = str(form.get("req", ""))
         with self._lock:
             p = self._pending.get(req)
             if not p or p["expires_at"] < time.time():
-                return HTMLResponse(_page("This sign-in link expired. Go back and try connecting again."), 400)
+                return _html(_page("This sign-in link expired. Go back and try connecting again."), 400)
             params: AuthorizationParams = p["params"]
             if form.get("action") == "deny":
                 self._pending.pop(req, None)
@@ -195,10 +196,10 @@ class OwnerOAuthProvider:
                     construct_redirect_uri(str(params.redirect_uri), error="access_denied", state=params.state), 302
                 )
             if self._locked_out():
-                return HTMLResponse(_page("Too many wrong passwords. Try again in 15 minutes."), 429)
+                return _html(_page("Too many wrong passwords. Try again in 15 minutes."), 429)
             if not verify_password(str(form.get("password", "")), self.password_hash):
                 self._fails.append(time.time())
-                return HTMLResponse(_login_form(req, p["client_name"], params.redirect_uri, error=True), 401)
+                return _html(_login_form(req, p["client_name"], params.redirect_uri, error=True), 401)
             self._fails.clear()
             self._pending.pop(req, None)
             code = secrets.token_urlsafe(32)
@@ -307,6 +308,46 @@ input{width:100%;padding:12px;border-radius:10px;border:1px solid var(--line);ba
 font-size:15px;cursor:pointer;background:transparent;color:var(--ink)}button.go{background:var(--accent);border-color:var(--accent);color:#fff}
 .err{color:var(--err);font-size:14px;margin:10px 0 0}
 """
+
+
+LOOPBACK = {"localhost", "127.0.0.1", "::1"}
+
+
+def redirect_allowed(uri: str, allowed: list[str]) -> bool:
+    """Compare parsed URLs, never string prefixes: 'http://localhost.evil.com' and
+    'http://localhost@evil.com' both start with 'http://localhost'. Scheme and host must
+    match exactly; a loopback entry allows any port; userinfo is never allowed; the path
+    must sit under the allowed entry's path."""
+    try:
+        u = urlsplit(uri)
+        port = u.port
+    except ValueError:
+        return False
+    if u.username or u.password or "@" in u.netloc or not u.hostname:
+        return False
+    for a in allowed:
+        p = urlsplit(a)
+        if p.scheme != u.scheme or (p.hostname or "") != u.hostname:
+            continue
+        if p.port is not None and p.hostname not in LOOPBACK and p.port != port:
+            continue
+        if p.hostname not in LOOPBACK and p.port is None and port not in (None, 443 if u.scheme == "https" else 80):
+            continue
+        if u.path.startswith(p.path or "/") or not p.path:
+            return True
+    return False
+
+
+def _html(body: str, status: int = 200) -> HTMLResponse:
+    """The approval page cannot be framed (clickjacking) and runs no script. No form-action:
+    after the password, the browser is redirected to Claude, which form-action would block."""
+    r = HTMLResponse(body, status)
+    r.headers["Content-Security-Policy"] = "default-src 'none'; style-src 'unsafe-inline'; frame-ancestors 'none'; base-uri 'none'"
+    r.headers["X-Frame-Options"] = "DENY"
+    r.headers["Cache-Control"] = "no-store"
+    r.headers["Referrer-Policy"] = "no-referrer"
+    r.headers["X-Content-Type-Options"] = "nosniff"
+    return r
 
 
 def _page(msg: str) -> str:

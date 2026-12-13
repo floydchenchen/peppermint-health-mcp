@@ -73,15 +73,25 @@ class WebAuth:
             self._fails = [t for t in self._fails if now - t < LOCKOUT_S]
             return len(self._fails) >= MAX_FAILS
 
-    def check_password(self, pw: str) -> bool:
+    def try_password(self, pw: str) -> bool | None:
+        """True/False for right/wrong; None when locked out. The attempt is counted as a
+        failure BEFORE the slow hash runs, so parallel guesses cannot all slip past the
+        lockout check while earlier ones are still hashing."""
+        with self._lock:
+            now = time.time()
+            self._fails = [t for t in self._fails if now - t < LOCKOUT_S]
+            if len(self._fails) >= MAX_FAILS:
+                return None
+            self._fails.append(now)
         h = self.password_hash()
         ok = bool(h) and verify_password(pw, h)
-        with self._lock:
-            if ok:
+        if ok:
+            with self._lock:
                 self._fails.clear()
-            else:
-                self._fails.append(time.time())
         return ok
+
+    def check_password(self, pw: str) -> bool:
+        return bool(self.try_password(pw))
 
 
 # ------------------------------------------------------------------ page shell
@@ -160,9 +170,10 @@ for(const svg of document.querySelectorAll('svg.chart[data-chart]')){
   const q=p.matrixTransform(svg.getScreenCTM().inverse());let i=Math.floor((q.x-d.ml)/d.band);
   i=Math.max(0,Math.min(d.x.length-1,i));const cx=d.ml+d.band*i+d.band/2;
   xh.setAttribute('x1',cx);xh.setAttribute('x2',cx);xh.style.visibility='visible';
-  let h='<b>'+d.x[i]+'</b>';for(const s of d.s){h+='<div class="r"><span><span class="sw" style="background:var('+s.color+')"></span>'
-  +s.name+'</span><span>'+f(s.values[i])+(s.values[i]==null?'':d.unit)+'</span></div>'}
-  tip.innerHTML=h;tip.style.display='block';const r=tip.getBoundingClientRect();
+  const el=(t,c,txt)=>{const n=document.createElement(t);if(c)n.className=c;if(txt!=null)n.textContent=txt;return n};
+  tip.replaceChildren(el('b',null,d.x[i]));for(const s of d.s){const r=el('div','r'),a=el('span'),sw=el('span','sw');
+  sw.style.background='var('+s.color+')';a.append(sw,s.name);r.append(a,el('span',null,f(s.values[i])+(s.values[i]==null?'':d.unit)));tip.append(r)}
+  tip.style.display='block';const r=tip.getBoundingClientRect();
   let lx=e.clientX+14;if(lx+r.width>innerWidth-8)lx=e.clientX-r.width-14;tip.style.left=lx+'px';
   tip.style.top=Math.max(8,e.clientY-r.height-12)+'px'};
  const hide=()=>{tip.style.display='none';xh.style.visibility='hidden'};
@@ -539,16 +550,17 @@ def register_web(mcp, app) -> WebAuth:
             return login_form(nxt=safe_next(request.query_params.get("next")))
         form = await request.form()
         nxt = safe_next(str(form.get("next", "")))
-        if auth.locked_out():
-            return login_form("Too many wrong passwords. Try again in 15 minutes.", nxt, 429)
         import anyio
 
-        ok = await anyio.to_thread.run_sync(auth.check_password, str(form.get("password", "")))
+        ok = await anyio.to_thread.run_sync(auth.try_password, str(form.get("password", "")))
+        if ok is None:
+            return login_form("Too many wrong passwords. Try again in 15 minutes.", nxt, 429)
         if not ok:
             return login_form("Wrong password.", nxt, 401)
         resp = RedirectResponse(nxt, 303)
+        https = request.url.scheme == "https" or str(app.settings.public_url or "").startswith("https://")
         resp.set_cookie(COOKIE, auth.new_cookie(), max_age=SESSION_TTL, httponly=True, samesite="lax",
-                        secure=request.url.scheme == "https", path="/app")
+                        secure=https, path="/app")
         return resp
 
     @mcp.custom_route("/app/logout", methods=["POST"], include_in_schema=False)

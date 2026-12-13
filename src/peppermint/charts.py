@@ -192,7 +192,7 @@ def data_table(dates: list[str], cols: Sequence[tuple[str, Sequence[Any]]], fmt:
     rows = []
     for i in range(len(dates) - 1, -1, -1):
         cells = "".join(f"<td>{'' if _num(v[i]) is None else html.escape(fmt(_num(v[i])))}</td>" for _, v in cols)
-        rows.append(f"<tr><td>{dates[i]}</td>{cells}</tr>")
+        rows.append(f"<tr><td>{html.escape(str(dates[i]))}</td>{cells}</tr>")
     return (f'<details class="tv"><summary>Show data</summary><div class="tscroll"><table class="num"><thead><tr>'
             f'<th>Date</th>{head}</tr></thead><tbody>{"".join(rows)}</tbody></table></div></details>')
 

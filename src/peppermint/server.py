@@ -90,7 +90,7 @@ def build_server(app: App, public_url: str | None = None, password_hash: str | N
 
         want = s.read_secrets().get("sync_token")
         got = request.headers.get("authorization", "").removeprefix("Bearer ").strip()
-        if not want or not hmac.compare_digest(want, got):
+        if not want or not hmac.compare_digest(want.encode(), got.encode()):
             return JSONResponse({"error": "unauthorized"}, status_code=401)
         return JSONResponse(await anyio.to_thread.run_sync(app.runner.run_once))
 

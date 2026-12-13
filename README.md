@@ -2,7 +2,11 @@
 
 A self-hosted health data hub. Peppermint pulls your Garmin data (and, from M2 on, Apple Health) into one SQLite file on a machine you own. Claude reads it over MCP, on the web, your phone or the desktop app. You can see the same numbers in a web dashboard at `/app`.
 
-> Status: **M1 (pre-release, personal use)**. The Garmin Personal API mappings follow Garmin Connect's response shapes and are still being verified against a real account.
+> Status: **pre-release (M1)**. Garmin sync, history import, the Claude connector, the dashboard and the morning brief run every day on the author's own Mac mini, against a real Garmin account. Apple Health (M2) is not built yet. Expect rough edges; issues are welcome.
+
+![The Today page of the dashboard: readiness 55 and what goes into it, last night's sleep, HRV and today's numbers](docs/dashboard-today.png)
+
+*The dashboard's Today page (synthetic demo data).*
 
 ```
 Garmin Personal API ─┐                                  ┌─ /mcp  → Claude (web, phone, desktop)
@@ -13,7 +17,7 @@ history import ──────┘   (one per source)  (one file)   └─ /ap
 ## Quick start (Mac mini or any always-on machine)
 
 ```bash
-git clone <repo> && cd peppermint-health-mcp && uv sync
+git clone https://github.com/floydchenchen/peppermint-health-mcp && cd peppermint-health-mcp && uv sync
 uv run peppermint init      # guided setup, about 10 minutes
 ```
 
@@ -94,6 +98,7 @@ Every row is tagged with its `source`. When sources are merged, each field comes
 - OAuth tokens and the password are stored only as hashes. Redirect URIs must match an allow-list.
 - The server rejects unknown `Host` headers (DNS-rebinding protection).
 - Secrets and the database are readable only by the file owner.
+- To report a vulnerability, see [SECURITY.md](SECURITY.md).
 - Garmin's developer terms forbid using its data to train AI models. Peppermint only lets *your* assistant read *your* data, but check the terms yourself.
 
 ## Development

@@ -10,6 +10,7 @@ build/
 garmin_tokens/
 *.sqlite3
 oauth_state.json
+secrets.json
 config.json
 .env
 probe-output/
